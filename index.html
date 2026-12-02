@@ -651,6 +651,15 @@
     .ausencias-col-form{flex:1 1 auto;width:100%;}
     .ausencias-col-lista{border-left:none;border-top:1px solid var(--line);padding-left:0;padding-top:14px;width:100%;}
   }
+  .admin-subtabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;}
+  .admin-subtabs button{
+    padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:#fff;
+    color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer;
+  }
+  .admin-subtabs button.active{background:var(--navy);color:#fff;border-color:var(--navy);}
+  .admin-panel{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:0 18px;align-items:start;}
+  .admin-panel.hidden{display:none;}
+  .admin-panel > .card{margin-top:0;margin-bottom:14px;}
   .two-col-layout{display:flex;gap:18px;align-items:flex-start;}
   .two-col-layout-col{flex:1;min-width:280px;}
   .two-col-layout-col .card:first-of-type{margin-top:0;}
@@ -1119,9 +1128,13 @@
   </section>
 
   <section id="view-admin" class="hidden">
-    <div class="two-col-layout">
-      <div class="two-col-layout-col">
-        <h3 class="admin-col-title">Sincronización y mantenimiento</h3>
+    <div class="admin-subtabs" id="adminSubtabs">
+      <button type="button" data-admin-sub="sync">🔄 Sincronización</button>
+      <button type="button" data-admin-sub="plan">📅 Calendarios y reglas</button>
+      <button type="button" data-admin-sub="tec">👥 Técnicos</button>
+      <button type="button" data-admin-sub="inf">📊 Informes</button>
+    </div>
+    <div class="admin-panel hidden" data-admin-panel="sync">
         <div class="card">
           <p class="muted" style="margin-top:0;">Muestra dos secciones de la app una al lado de la otra (por ejemplo, "Sin cubrir" a la izquierda y "Cuadrante" a la derecha), cada una con su propia navegación. Al ser la misma base de datos en tiempo real, lo que hagas en una se refleja en la otra sin recargar.</p>
           <button class="btn btn-teal" id="btnActivarSplit">🗗 Activar pantalla dividida</button>
@@ -1139,58 +1152,12 @@
           <p class="muted" style="margin-top:0;">Carga inicial de la lista de técnicos (solo hace falta una vez).</p>
           <button class="btn btn-outline" style="color:var(--ink);border-color:var(--line);" id="btnSeedTecnicos">Cargar técnicos iniciales</button>
         </div>
+    </div>
+    <div class="admin-panel hidden" data-admin-panel="plan">
         <div class="card">
           <h3 style="margin:0 0 8px;color:var(--navy);font-family:var(--font-display);text-transform:uppercase;letter-spacing:.03em;font-size:16px;">Publicación de semanas para técnicos</h3>
           <p class="muted" style="margin-top:0;">Los técnicos solo ven, en su vista de solo lectura, las semanas pasadas, la actual y la siguiente. A partir del sábado se desbloquea una semana más automáticamente. Aquí puedes publicar alguna semana extra antes de tiempo si hace falta.</p>
           <div id="publicacionSemanasList"></div>
-        </div>
-      </div>
-      <div class="two-col-layout-col">
-        <h3 class="admin-col-title">Configuración e informes</h3>
-        <div class="card">
-          <h3 style="margin:0 0 8px;color:var(--navy);font-family:var(--font-display);text-transform:uppercase;letter-spacing:.03em;font-size:16px;">Control horario (Holded)</h3>
-          <p class="muted" style="margin-top:0;">Sube aquí el Excel de "Informe de horas trabajadas" tal como lo exporta Holded (un mes completo, una semana o una quincena, da igual el tramo). Antes de guardar nada, te dejo revisar con qué técnico de la app se ha emparejado cada nombre.</p>
-          <input type="file" id="inputHoldedExcel" accept=".xlsx,.xls">
-          <button class="btn btn-amber" id="btnProcesarHolded" style="margin-top:8px;">Procesar Excel</button>
-          <p class="muted" id="holdedProcesarStatus"></p>
-        </div>
-        <div class="card">
-          <h3 style="margin:0 0 8px;color:var(--navy);font-family:var(--font-display);text-transform:uppercase;letter-spacing:.03em;font-size:16px;">Vacaciones <span id="vacacionesAnioLabel"></span></h3>
-          <p class="muted" style="margin-top:0;">Se descuentan solas según los días de "Vacaciones" que asignes en Otras asignaciones (solo cuentan días laborables, sin fines de semana ni festivos). Puedes ajustar los días base y los arrastrados de cada técnico.</p>
-          <div class="row row-compact" style="align-items:center;">
-            <button class="btn btn-outline" style="color:var(--ink);border-color:var(--line);" id="btnVacAnioAnterior">‹</button>
-            <button class="btn btn-outline" style="color:var(--ink);border-color:var(--line);" id="btnVacAnioSiguiente">›</button>
-          </div>
-          <div id="vacacionesAdminList"></div>
-        </div>
-        <div class="card">
-          <h3 style="margin:0 0 8px;color:var(--navy);font-family:var(--font-display);text-transform:uppercase;letter-spacing:.03em;font-size:16px;">Notas sobre técnicos</h3>
-          <p class="muted" style="margin-top:0;">Apunta aquí circunstancias puntuales de un técnico con fecha (por ejemplo, "del 4 al 8 de octubre prefiere turnos de mañana"). La nota aparecerá sola, destacada, al asignar ese técnico a un evento en esas fechas o al consultar su Vista técnico esa semana — no hace falta que te acuerdes de mirarlo.</p>
-          <div class="row row-compact">
-            <div class="field">
-              <label>Técnico</label>
-              <select id="notaTecnicoSelect"></select>
-            </div>
-          </div>
-          <div class="row row-compact">
-            <div class="field">
-              <label>Desde</label>
-              <input type="date" id="notaTecnicoDesde">
-            </div>
-            <div class="field">
-              <label>Hasta</label>
-              <input type="date" id="notaTecnicoHasta">
-            </div>
-          </div>
-          <div class="row row-compact">
-            <div class="field">
-              <label>Nota</label>
-              <input type="text" id="notaTecnicoTexto" placeholder="Ej: prefiere turnos de mañana, su mujer viaja por trabajo esa semana">
-            </div>
-          </div>
-          <button class="btn btn-amber" id="btnAnadirNotaTecnico">Guardar nota</button>
-          <hr style="border:none;border-top:1px solid var(--line);margin:14px 0;">
-          <div id="listaNotasTecnico"></div>
         </div>
         <div class="card">
           <h3 style="margin:0 0 8px;color:var(--navy);font-family:var(--font-display);text-transform:uppercase;letter-spacing:.03em;font-size:16px;">Reglas automáticas de técnicos necesarios</h3>
@@ -1264,6 +1231,55 @@
           <div id="calendariosList"></div>
           <button class="btn btn-outline" style="color:var(--ink);border-color:var(--line);margin-top:10px;" id="btnSeedCalendarios">Cargar calendarios iniciales (Juan March, Ateneo, Producción Scope)</button>
         </div>
+    </div>
+    <div class="admin-panel hidden" data-admin-panel="tec">
+        <div class="card">
+          <h3 style="margin:0 0 8px;color:var(--navy);font-family:var(--font-display);text-transform:uppercase;letter-spacing:.03em;font-size:16px;">Control horario (Holded)</h3>
+          <p class="muted" style="margin-top:0;">Sube aquí el Excel de "Informe de horas trabajadas" tal como lo exporta Holded (un mes completo, una semana o una quincena, da igual el tramo). Antes de guardar nada, te dejo revisar con qué técnico de la app se ha emparejado cada nombre.</p>
+          <input type="file" id="inputHoldedExcel" accept=".xlsx,.xls">
+          <button class="btn btn-amber" id="btnProcesarHolded" style="margin-top:8px;">Procesar Excel</button>
+          <p class="muted" id="holdedProcesarStatus"></p>
+        </div>
+        <div class="card">
+          <h3 style="margin:0 0 8px;color:var(--navy);font-family:var(--font-display);text-transform:uppercase;letter-spacing:.03em;font-size:16px;">Vacaciones <span id="vacacionesAnioLabel"></span></h3>
+          <p class="muted" style="margin-top:0;">Se descuentan solas según los días de "Vacaciones" que asignes en Otras asignaciones (solo cuentan días laborables, sin fines de semana ni festivos). Puedes ajustar los días base y los arrastrados de cada técnico.</p>
+          <div class="row row-compact" style="align-items:center;">
+            <button class="btn btn-outline" style="color:var(--ink);border-color:var(--line);" id="btnVacAnioAnterior">‹</button>
+            <button class="btn btn-outline" style="color:var(--ink);border-color:var(--line);" id="btnVacAnioSiguiente">›</button>
+          </div>
+          <div id="vacacionesAdminList"></div>
+        </div>
+        <div class="card">
+          <h3 style="margin:0 0 8px;color:var(--navy);font-family:var(--font-display);text-transform:uppercase;letter-spacing:.03em;font-size:16px;">Notas sobre técnicos</h3>
+          <p class="muted" style="margin-top:0;">Apunta aquí circunstancias puntuales de un técnico con fecha (por ejemplo, "del 4 al 8 de octubre prefiere turnos de mañana"). La nota aparecerá sola, destacada, al asignar ese técnico a un evento en esas fechas o al consultar su Vista técnico esa semana — no hace falta que te acuerdes de mirarlo.</p>
+          <div class="row row-compact">
+            <div class="field">
+              <label>Técnico</label>
+              <select id="notaTecnicoSelect"></select>
+            </div>
+          </div>
+          <div class="row row-compact">
+            <div class="field">
+              <label>Desde</label>
+              <input type="date" id="notaTecnicoDesde">
+            </div>
+            <div class="field">
+              <label>Hasta</label>
+              <input type="date" id="notaTecnicoHasta">
+            </div>
+          </div>
+          <div class="row row-compact">
+            <div class="field">
+              <label>Nota</label>
+              <input type="text" id="notaTecnicoTexto" placeholder="Ej: prefiere turnos de mañana, su mujer viaja por trabajo esa semana">
+            </div>
+          </div>
+          <button class="btn btn-amber" id="btnAnadirNotaTecnico">Guardar nota</button>
+          <hr style="border:none;border-top:1px solid var(--line);margin:14px 0;">
+          <div id="listaNotasTecnico"></div>
+        </div>
+    </div>
+    <div class="admin-panel hidden" data-admin-panel="inf">
         <div class="card">
           <h3 style="margin:0 0 8px;color:var(--navy);font-family:var(--font-display);text-transform:uppercase;letter-spacing:.03em;font-size:16px;">Informes de servicios</h3>
           <p class="muted" style="margin-top:0;">Genera un Excel con un formato parecido al que usas ahora a mano, a partir de los eventos y asignaciones ya cargados en la app.</p>
@@ -1277,7 +1293,6 @@
           <button class="btn btn-amber" id="btnDescargarInforme">Descargar informe</button>
           <p class="muted" id="informeStatus"></p>
         </div>
-      </div>
     </div>
   </section>
 
@@ -2005,11 +2020,16 @@ document.getElementById("btnGuardarRegla").addEventListener("click", async ()=>{
   const diaSemana = document.getElementById("reglaDiaSemana").value;
   if(reglaRequisitosEnCurso.length===0) return toast("Añade al menos una categoría a la regla");
   const key = push(ref(db,"reglasRequisitos")).key;
-  await update(ref(db), { [`reglasRequisitos/${key}`]: { calendario, prefijo, diaSemana: diaSemana||null, requisitos: [...reglaRequisitosEnCurso], creado: Date.now() } });
+  const nuevaRegla = { calendario, prefijo, diaSemana: diaSemana||null, requisitos: [...reglaRequisitosEnCurso], creado: Date.now() };
+  await update(ref(db), { [`reglasRequisitos/${key}`]: nuevaRegla });
   reglaRequisitosEnCurso = [];
   document.getElementById("reglaPrefijo").value = "";
   document.getElementById("reglaDiaSemana").value = "";
-  toast("Regla guardada");
+  // La regla se aplica sola a los eventos nuevos; además la aplicamos ya a los que existen
+  // (futuros y sin técnicos necesarios), para no depender de pulsar otro botón.
+  STATE.reglasRequisitos = { ...(STATE.reglasRequisitos||{}), [key]: nuevaRegla };
+  const aplicadas = await aplicarReglasRetroactivas();
+  toast(aplicadas>0 ? `Regla guardada y aplicada a ${aplicadas} evento${aplicadas>1?"s":""}` : "Regla guardada");
 });
 document.getElementById("btnCargarReglasFJM").addEventListener("click", async ()=>{
   const calendario = document.getElementById("reglaCalendario").value;
@@ -2040,7 +2060,9 @@ document.getElementById("btnCargarReglasFJM").addEventListener("click", async ()
   await update(ref(db), updates);
   toast(`${reglas.length} reglas cargadas`);
 });
-document.getElementById("btnAplicarReglasRetroactivo").addEventListener("click", async ()=>{
+/* Aplica las reglas a los eventos futuros ya sincronizados que todavía no tienen técnicos
+   necesarios (nunca toca los que ya los tienen). Devuelve cuántos eventos ha actualizado. */
+async function aplicarReglasRetroactivas(){
   const hoyIso = isoDate(new Date());
   const updates = {};
   let aplicadas = 0;
@@ -2052,10 +2074,31 @@ document.getElementById("btnAplicarReglasRetroactivo").addEventListener("click",
       aplicadas++;
     }
   });
+  if(aplicadas>0) await update(ref(db), updates);
+  return aplicadas;
+}
+document.getElementById("btnAplicarReglasRetroactivo").addEventListener("click", async ()=>{
+  const aplicadas = await aplicarReglasRetroactivas();
   if(aplicadas===0) return toast("Ningún evento futuro sin requisitos coincidía con alguna regla");
-  await update(ref(db), updates);
   toast(`${aplicadas} evento${aplicadas>1?"s":""} actualizado${aplicadas>1?"s":""} con sus técnicos necesarios`);
 });
+/* Subpestañas de Admin: muestra solo el grupo elegido y recuerda la última usada. */
+function mostrarSubpestanaAdmin(clave){
+  const barra = document.getElementById("adminSubtabs");
+  if(!barra) return;
+  if(!document.querySelector(`[data-admin-panel="${clave}"]`)) clave = "sync";
+  barra.querySelectorAll("button").forEach(b=> b.classList.toggle("active", b.dataset.adminSub===clave));
+  document.querySelectorAll("[data-admin-panel]").forEach(p=> p.classList.toggle("hidden", p.dataset.adminPanel!==clave));
+  try{ localStorage.setItem("adminSubpestana", clave); }catch(e){}
+}
+(function(){
+  const barra = document.getElementById("adminSubtabs");
+  if(!barra) return;
+  barra.querySelectorAll("button").forEach(b=> b.addEventListener("click", ()=> mostrarSubpestanaAdmin(b.dataset.adminSub)));
+  let guardada = "sync";
+  try{ guardada = localStorage.getItem("adminSubpestana") || "sync"; }catch(e){}
+  mostrarSubpestanaAdmin(guardada);
+})();
 function renderNotasTecnico(){
   const select = document.getElementById("notaTecnicoSelect");
   if(!select) return;
