@@ -1895,6 +1895,15 @@ function semanaVisiblePara(weekStartDate){
   if(isAdmin) return true;
   return startOfWeek(weekStartDate) <= limiteVisiblePublicacion();
 }
+/* Para quien no es admin: las asignaciones (nombres, horarios, estado de cobertura, técnicos
+   necesarios) de un evento solo se muestran si su semana ya está publicada. Cubre cualquier sitio
+   desde el que se pueda llegar al evento (tarjetas de Calendarios, modal de detalle…). */
+function ocultarAsignacionesEvento(evento){
+  if(isAdmin || !evento) return false;
+  const dia = (evento.start||"").slice(0,10);
+  if(!dia) return false;
+  return !semanaVisiblePara(parseIsoLocal(dia));
+}
 const URL_APP = "https://pperez-scope.github.io/asignacion-tecnicos/";
 /* Rango de fechas en formato natural para el cuerpo del email ("24 al 30 de agosto",
    o "28 de agosto al 3 de septiembre" si la semana cruza de mes). */
@@ -2214,7 +2223,7 @@ function renderWeekGrid(containerId, weekKey, { onlySinCubrir=false, clickable=t
       htmlMovil += `<div class="day-cell ${diaIso===hoyIso?'today':''}" style="min-height:0;">
         <div class="day-num"><span class="day-num-dow">${diaSemanaTxt}</span> ${d.getDate()}</div>
         ${eventosDia.map(([id,ev])=>{
-          const cubierto = eventoEstaCubierto(id);
+          const cubierto = ocultarAsignacionesEvento(ev) || eventoEstaCubierto(id);
           const colorEvento = colorFor(ev.calendario);
           const motivo = cubierto ? "" : motivoSinCubrir(id);
           return `<div class="turno-block ${clickable?'turno-block-clicable':''}" style="border-left-color:${colorEvento};${cubierto?'':'border-left-style:dashed;'}" ${clickable?`data-event-id="${id}"`:""}>
@@ -2292,7 +2301,7 @@ function renderWeekGrid(containerId, weekKey, { onlySinCubrir=false, clickable=t
     html += `<div class="hcal-allday-row"><div class="hcal-time-col-head"></div>`;
     eventosPorDia.forEach(({todoElDia})=>{
       html += `<div class="hcal-allday-col">${todoElDia.map(([id,ev])=>{
-        const cubierto = eventoEstaCubierto(id);
+        const cubierto = ocultarAsignacionesEvento(ev) || eventoEstaCubierto(id);
         const colorEvento = colorFor(ev.calendario);
         const estilo = cubierto
           ? `border-left-color:${colorEvento};`
@@ -2322,7 +2331,7 @@ function renderWeekGrid(containerId, weekKey, { onlySinCubrir=false, clickable=t
       html += `<div class="hcal-now-line" style="top:${(minutosAhora-TIMELINE_INICIO)*PX_POR_MIN}px;"></div>`;
     }
     conHora.forEach(({id,ev,_inicio,_fin,_carril,_totalCarriles})=>{
-      const cubierto = eventoEstaCubierto(id);
+      const cubierto = ocultarAsignacionesEvento(ev) || eventoEstaCubierto(id);
       const top = (_inicio-TIMELINE_INICIO)*PX_POR_MIN;
       const alto = Math.max(16, (_fin-_inicio)*PX_POR_MIN);
       // En vez de repartir el ancho a partes iguales entre carriles (columnas estrechas), cada
@@ -4028,7 +4037,7 @@ function renderAsignarMes(mesValue){
       .sort((a,b)=> new Date(a[1].start) - new Date(b[1].start));
     const contenido = eventosDia.map(([id,ev])=>{
       const nTec = Object.keys(STATE.asignaciones[id] || {}).length;
-      const cubierto = nTec>0;
+      const cubierto = nTec>0 || ocultarAsignacionesEvento(ev);
       return `<div class="week-event ${cubierto?"":"sin-cubrir"} ${eventoSeleccionado===id?"selected":""}" data-event-id="${id}" style="margin-bottom:3px;border-left-color:${colorFor(ev.calendario)};">
         <span class="week-event-time">${fmtHora(ev.start)}</span>
         <span class="week-event-title">${ev.summary}</span>
@@ -4095,7 +4104,10 @@ function renderAsignarDetalle(eventId){
 
   const eventoEsFindeFestivo = esFindeOFestivo(evento.start);
   const fechaEventoIso = (evento.start||"").slice(0,10);
-  const asignadosHtml = Object.entries(asign).map(([tid,datos])=>{
+  const asignacionesOcultas = ocultarAsignacionesEvento(evento);
+  const asignadosHtml = asignacionesOcultas
+    ? `<p class="muted">Las asignaciones de esta semana todavía no están publicadas.</p>`
+    : Object.entries(asign).map(([tid,datos])=>{
     const nombre = STATE.tecnicos[tid]?.nombre || tid;
     const lugarTxt = [datos.lugar, datos.sala].filter(Boolean).join(" · ");
     const libranzaPendiente = eventoEsFindeFestivo && !datos.libranzaCompensatoria;
@@ -4353,7 +4365,7 @@ function renderAsignarDetalle(eventId){
       `}
     </div>
     ` : ""}
-    <hr style="border:none;border-top:1px solid var(--line);margin:16px 0;">
+    ${asignacionesOcultas ? "" : `<hr style="border:none;border-top:1px solid var(--line);margin:16px 0;">
     <div class="field">
       <label>Técnicos necesarios ${eventoEstaCubierto(eventId) ? '<span style="color:var(--teal);font-weight:700;">· ✓ Completo</span>' : (Object.keys(asign).length ? '<span style="color:var(--danger);font-weight:700;">· Incompleto</span>' : '')}</label>
       <p class="muted" style="margin-top:0;">Mientras no se cumplan estas cantidades por categoría, el evento se sigue mostrando en Sin cubrir. Si no defines ninguna, basta con tener al menos un técnico asignado.</p>
@@ -4375,7 +4387,7 @@ function renderAsignarDetalle(eventId){
         <button class="btn btn-ghost" id="btnAnadirRequisito">Añadir</button>
       </div>
       ` : ""}
-    </div>
+    </div>`}
     <hr style="border:none;border-top:1px solid var(--line);margin:16px 0;">
     <div>${asignadosHtml}</div>
     ${isAdmin ? `
