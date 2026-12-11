@@ -5085,7 +5085,10 @@ function calcularSegmentosDia(tecnicoId, fechaIso, omitirCalculoDescanso){
     baseLugar = ausencia.lugar || "";
     baseSala = ausencia.sala || "";
     baseTipoAsignacion = ausencia.tipoAsignacion || "";
-  } else if(!ausencia && esDiaLaborable(parseIsoLocal(fechaIso)) && tieneOficinaPorDefecto(nombreTecnico, fechaIso)){
+  } else if(!ausencia && eventosPresenciales.length===0 && esDiaLaborable(parseIsoLocal(fechaIso)) && tieneOficinaPorDefecto(nombreTecnico, fechaIso)){
+    // La Oficina Scope por defecto solo es una suposición: si ese día el técnico tiene un evento
+    // presencial asignado (aunque sea por la tarde), se entiende que no pasa por la oficina y no se
+    // muestra. Una asignación de oficina puesta a mano sí se respeta siempre.
     baseRangos = parseRangosMultiples(horarioOficinaDefecto(nombreTecnico));
     baseLabel = "Oficina Scope";
     baseColor = AUSENCIA_COLORS.oficina;
