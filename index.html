@@ -1684,7 +1684,7 @@ let currentUser = null;
 let accessToken = null;
 let isAdmin = false;
 
-let STATE = { tecnicos:{}, eventos:{}, asignaciones:{}, ausencias:{}, configuracion:{}, avisosCambios:{}, notasTecnico:{}, reglasRequisitos:{}, libranzasCanceladas:{}, fichajesHolded:{}, holdedEmparejamientos:{}, vacacionesAjustes:{} };
+let STATE = { tecnicos:{}, eventos:{}, asignaciones:{}, ausencias:{}, configuracion:{}, avisosCambios:{}, notasTecnico:{}, reglasRequisitos:{}, libranzasCanceladas:{}, fichajesHolded:{}, holdedEmparejamientos:{}, vacacionesAjustes:{}, ausenciasExtra:{} };
 
 /* ---------- HELPERS ---------- */
 function slugify(str){
@@ -2192,6 +2192,7 @@ function fmtHora(iso){
 let weekState = { sincubrir: startOfWeek(new Date()), asignar: startOfWeek(new Date()) };
 let eventoSeleccionado = null;
 let editandoTecnicoId = null;
+let editandoAusenciaExtra = null; // { fecha, clave } mientras se edita una asignación adicional desde Otras asignaciones
 let diaTecnicoEditando = null; // {tecnicoId, fecha} cuando el editor de día está abierto en Vista técnico
 let ultimoTecnicoAusenciasForm = null; // recuerda el técnico elegido en el formulario de Otras asignaciones entre envíos
 let paginaEntradasAusencia = 0; // página actual de la lista de entradas del técnico seleccionado (sin scroll, con flechas)
@@ -2544,6 +2545,9 @@ onValue(ref(db,"tecnicos"), (snap)=>{ STATE.tecnicos = snap.val() || {}; render(
 onValue(ref(db,"eventos"), (snap)=>{ STATE.eventos = snap.val() || {}; primerSnapshotEventos = true; render(); });
 onValue(ref(db,"asignaciones"), (snap)=>{ STATE.asignaciones = snap.val() || {}; render(); });
 onValue(ref(db,"ausencias"), (snap)=>{ STATE.ausencias = snap.val() || {}; render(); });
+/* Asignaciones manuales ADICIONALES de un mismo día (la primera sigue en ausencias/{tid}/{fecha}):
+   ausenciasExtra/{tid}/{fecha}/{clave} = misma forma que una entrada de ausencia con horario. */
+onValue(ref(db,"ausenciasExtra"), (snap)=>{ STATE.ausenciasExtra = snap.val() || {}; render(); });
 onValue(ref(db,"configuracion"), (snap)=>{ STATE.configuracion = snap.val() || {}; render(); });
 onValue(ref(db,"avisosCambios"), (snap)=>{ STATE.avisosCambios = snap.val() || {}; render(); });
 onValue(ref(db,"notasTecnico"), (snap)=>{ STATE.notasTecnico = snap.val() || {}; render(); });
@@ -3529,6 +3533,7 @@ async function addAusencia(tecnicoId, fechaInicio, fechaFin, tipo, horario, nota
       await registrarLibranzaCancelada(tecnicoId, fechaIso, `Se le asignó "${tipo==="manual" && titulo ? titulo : AUSENCIA_LABELS[tipo]}" ese mismo día.`);
     }
     updates[`ausencias/${tecnicoId}/${fechaIso}`] = construirEntradaAusencia(tipo, horario, nota, descansoMinutos, tipoAsignacion, lugar, sala, calendarioAsociado, titulo);
+    if(!["oficina","manual","teletrabajo","mites"].includes(tipo) && STATE.ausenciasExtra?.[tecnicoId]?.[fechaIso]) updates[`ausenciasExtra/${tecnicoId}/${fechaIso}`] = null;
     d.setDate(d.getDate()+1);
   }
   await update(ref(db), updates);
@@ -3536,20 +3541,46 @@ async function addAusencia(tecnicoId, fechaInicio, fechaFin, tipo, horario, nota
 }
 /* Igual que addAusencia, pero para una lista de fechas sueltas (no correlativas),
    por ejemplo varios días de teletrabajo alternos en el mismo mes. */
-async function addAusenciaVariasFechas(tecnicoId, fechas, tipo, horario, nota, descansoMinutos, tipoAsignacion, lugar, sala, calendarioAsociado, titulo){
+const TIPOS_AUSENCIA_CON_HORARIO = ["oficina","manual","teletrabajo","mites"];
+async function addAusenciaVariasFechas(tecnicoId, fechas, tipo, horario, nota, descansoMinutos, tipoAsignacion, lugar, sala, calendarioAsociado, titulo, comoAdicional, editandoExtra){
   if(!fechas.length) return;
   const updates = {};
+  // Editando una asignación adicional ya existente: se reescribe en su sitio.
+  if(editandoExtra && fechas.length===1 && TIPOS_AUSENCIA_CON_HORARIO.includes(tipo)){
+    updates[`ausenciasExtra/${tecnicoId}/${editandoExtra.fecha}/${editandoExtra.clave}`] = null;
+    updates[`ausenciasExtra/${tecnicoId}/${fechas[0]}/${editandoExtra.clave}`] = construirEntradaAusencia(tipo, horario, nota, descansoMinutos, tipoAsignacion, lugar, sala, calendarioAsociado, titulo);
+    await update(ref(db), updates);
+    toast("Guardado");
+    return;
+  }
+  let nAdicionales = 0;
   for(const fecha of fechas){
+    // "Añadir como adicional": si ese día ya hay una asignación con horario, la nueva se guarda
+    // aparte y conviven las dos. Si no hay nada con horario, se guarda como siempre.
+    const existente = STATE.ausencias[tecnicoId]?.[fecha];
+    if(comoAdicional && TIPOS_AUSENCIA_CON_HORARIO.includes(tipo) && existente && TIPOS_AUSENCIA_CON_HORARIO.includes(existente.tipo) && existente.horario){
+      const clave = push(ref(db, `ausenciasExtra/${tecnicoId}/${fecha}`)).key;
+      updates[`ausenciasExtra/${tecnicoId}/${fecha}/${clave}`] = construirEntradaAusencia(tipo, horario, nota, descansoMinutos, tipoAsignacion, lugar, sala, calendarioAsociado, titulo);
+      nAdicionales++;
+      continue;
+    }
+    // Una entrada de todo el día (libranza, vacaciones…) sustituye al día entero, adicionales incluidas.
+    if(!TIPOS_AUSENCIA_CON_HORARIO.includes(tipo) && STATE.ausenciasExtra?.[tecnicoId]?.[fecha]){
+      updates[`ausenciasExtra/${tecnicoId}/${fecha}`] = null;
+    }
     if(tipo!=="libranza" && STATE.ausencias[tecnicoId]?.[fecha]?.tipo==="libranza"){
       await registrarLibranzaCancelada(tecnicoId, fecha, `Se le asignó "${tipo==="manual" && titulo ? titulo : AUSENCIA_LABELS[tipo]}" ese mismo día.`);
     }
     updates[`ausencias/${tecnicoId}/${fecha}`] = construirEntradaAusencia(tipo, horario, nota, descansoMinutos, tipoAsignacion, lugar, sala, calendarioAsociado, titulo);
   }
   await update(ref(db), updates);
-  toast(`Guardado en ${fechas.length} día${fechas.length>1?"s":""}`);
+  toast(nAdicionales>0 ? `Guardado (${nAdicionales} como asignación adicional del día)` : `Guardado en ${fechas.length} día${fechas.length>1?"s":""}`);
 }
 async function removeAusencia(tecnicoId, fecha){
   await remove(ref(db, `ausencias/${tecnicoId}/${fecha}`));
+}
+async function removeAusenciaExtra(tecnicoId, fecha, clave){
+  await remove(ref(db, `ausenciasExtra/${tecnicoId}/${fecha}/${clave}`));
 }
 
 /* ---------- Libranzas compensatorias por trabajar en fin de semana/festivo ---------- */
@@ -4935,6 +4966,17 @@ function horasDesdeTextoLibre(str){
   return total;
 }
 function horasDiaTecnico(tecnicoId, fechaIso){
+  const base = horasDiaTecnicoSinAdicionales(tecnicoId, fechaIso);
+  // Las asignaciones manuales adicionales suman sus propias horas, salvo que ese día haya un
+  // evento presencial (ahí mandan las horas del evento, como ya ocurre con la base).
+  const extras = Object.values(STATE.ausenciasExtra?.[tecnicoId]?.[fechaIso] || {}).filter(x=> x && x.horario);
+  if(!extras.length) return base;
+  const hayPresencial = eventosDelDia(fechaIso).some(([id,ev])=> STATE.asignaciones[id]?.[tecnicoId] && eventoReemplazaBase(ev, STATE.asignaciones[id][tecnicoId]));
+  if(hayPresencial) return base;
+  const horasExtras = extras.reduce((sum,x)=> sum + Math.max(0, horasDesdeTextoLibre(x.horario) - (x.descansoMinutos||0)/60), 0);
+  return base + horasExtras;
+}
+function horasDiaTecnicoSinAdicionales(tecnicoId, fechaIso){
   const ausencia = STATE.ausencias[tecnicoId]?.[fechaIso];
   const eventosDia = eventosDelDia(fechaIso).filter(([id])=> STATE.asignaciones[id]?.[tecnicoId]);
   const todosOnline = eventosDia.length>0 && eventosDia.every(([id,ev])=> !eventoReemplazaBase(ev, STATE.asignaciones[id][tecnicoId]));
@@ -5050,6 +5092,12 @@ function calcularSegmentosDia(tecnicoId, fechaIso, omitirCalculoDescanso){
     baseDescanso = descansoOficinaDefecto(nombreTecnico);
     baseLugar = "Scope";
   }
+  // Asignaciones manuales adicionales del mismo día (cada una con su propio horario y etiqueta).
+  const extras = Object.values(STATE.ausenciasExtra?.[tecnicoId]?.[fechaIso] || {}).filter(x=> x && x.horario);
+  if(extras.length && !ausencia){
+    // Con asignaciones manuales explícitas ese día, la Oficina Scope por defecto no se añade.
+    baseRangos = [];
+  }
   const rangosPresenciales = eventosPresenciales.map(([id,ev])=> rangoEventoConFallback(STATE.asignaciones[id][tecnicoId], ev)).filter(Boolean);
   baseRangos = baseRangos.filter(baseRango=>
     !rangosPresenciales.some(rp=> baseRango.inicio < rp.fin && rp.inicio < baseRango.fin)
@@ -5071,6 +5119,14 @@ function calcularSegmentosDia(tecnicoId, fechaIso, omitirCalculoDescanso){
 
   baseRangos.forEach(baseRango=>{
     segmentos.push({ inicio:baseRango.inicio, fin:baseRango.fin, tipo:"base", label:baseLabel, color:baseColor, descansoMinutos:baseDescanso, lugar:baseLugar, sala:baseSala, tipoAsignacion:baseTipoAsignacion });
+  });
+  extras.forEach(x=>{
+    const rangosX = parseRangosMultiples(x.horario).filter(rx=> !rangosPresenciales.some(rp=> rx.inicio < rp.fin && rp.inicio < rx.fin));
+    const labelX = x.tipo==="manual" && x.titulo ? x.titulo : (AUSENCIA_LABELS[x.tipo] || x.tipo);
+    const colorX = x.calendarioAsociado ? colorFor(x.calendarioAsociado) : (AUSENCIA_COLORS[x.tipo] || COLOR_MANUAL_SIN_CALENDARIO);
+    rangosX.forEach(rx=>{
+      segmentos.push({ inicio:rx.inicio, fin:rx.fin, tipo:"base", label:labelX, color:colorX, descansoMinutos:x.descansoMinutos||null, lugar:x.lugar||"", sala:x.sala||"", tipoAsignacion:x.tipoAsignacion||"", esExtra:true });
+    });
   });
   eventosOnline.forEach(({id,ev,rango,datos})=>{
     segmentos.push({ id, inicio:rango.inicio, fin:rango.fin, tipo:"evento", label:ev.summary, color:colorFor(ev.calendario), modalidad:modalidadEfectiva(ev,datos), lugar:datos.lugar||"", sala:datos.sala||"", tipoAsignacion:datos.tipoAsignacion||"", descansoMinutos:datos.descansoMinutos||null, datos, ev });
@@ -5776,10 +5832,17 @@ function renderVistaGeneral(){
           }
         } else if(base){
           color = base.color;
+          // Varias asignaciones manuales/base distintas ese día: celda dividida por colores.
+          const basesDia = segmentos.filter(s=> s.tipo==="base");
+          const coloresBase = [...new Set(basesDia.map(b=>b.color))];
+          if(coloresBase.length>1){
+            const pasoB = 100/coloresBase.length;
+            color = `linear-gradient(90deg, ${coloresBase.map((c,i)=> `${c} ${(i*pasoB).toFixed(2)}% ${((i+1)*pasoB).toFixed(2)}%`).join(", ")})`;
+          }
           const calAsociado = STATE.ausencias[tid]?.[fechaIso]?.calendarioAsociado;
           if(calAsociado) clientesUsados.add(claveCalendarioReal(calAsociado));
           const eventosApilados = segmentos.filter(s=>s.tipo==="evento").map(s=>s.label).join(", ");
-          titulo = base.label + (eventosApilados ? ` · ${eventosApilados}` : "");
+          titulo = [...new Set(segmentos.filter(s=>s.tipo==="base").map(b=>b.label))].join(" · ") + (eventosApilados ? ` · ${eventosApilados}` : "");
           hayAlgoQueEditar = true;
         } else {
           // Sin base (técnico sin oficina por defecto) pero con algún evento igualmente: el primero
@@ -5927,6 +5990,13 @@ function renderAusencias(){
           <input type="text" id="ausNota" placeholder="Ej: apoyo montaje almacén, grabación no calendarizada...">
         </div>
       </div>
+      <div class="field" id="ausAdicionalRow">
+        <label style="display:flex;gap:8px;align-items:center;font-weight:600;cursor:pointer;">
+          <input type="checkbox" id="ausComoAdicional">
+          ➕ Añadir además de lo que ya tenga ese día
+        </label>
+        <p class="muted" style="margin:2px 0 0;font-size:12px;">Si ese día ya tiene una asignación con horario, esta se guarda como otra más y conviven las dos. Sin marcar, sustituye a la existente.</p>
+      </div>
       <button class="btn btn-amber" id="btnAddAusencia" style="width:100%;">Guardar</button>
     `;
     const tipoSelect = document.getElementById("ausTipo");
@@ -5970,6 +6040,7 @@ function renderAusencias(){
       descansoRow.classList.toggle("hidden", !necesitaHorario);
       tipoAsignacionRow.classList.toggle("hidden", !necesitaHorario);
       document.getElementById("ausTituloRow").classList.toggle("hidden", tipo!=="manual");
+      document.getElementById("ausAdicionalRow")?.classList.toggle("hidden", !necesitaHorario);
       lugarRow.classList.toggle("hidden", !necesitaLugar);
       lugarRow2.classList.toggle("hidden", !necesitaLugar);
       notaRow.classList.toggle("hidden", false); // la nota está disponible para cualquier categoría (útil para anotar a qué día compensa una libranza, por ejemplo)
@@ -6094,7 +6165,10 @@ function renderAusencias(){
       if(necesitaHorario && !tipoAsignacion) return toast("Elige el tipo de asignación");
       if(tipo==="manual" && !titulo) return toast("Escribe un título para la asignación manual");
       ultimoTecnicoAusenciasForm = tid;
-      addAusenciaVariasFechas(tid, [...fechasSeleccionadasAusencia], tipo, horario, nota, descansoMinutos, tipoAsignacion, lugar, sala, calendarioAsociado, titulo);
+      const comoAdicional = !!document.getElementById("ausComoAdicional")?.checked;
+      addAusenciaVariasFechas(tid, [...fechasSeleccionadasAusencia], tipo, horario, nota, descansoMinutos, tipoAsignacion, lugar, sala, calendarioAsociado, titulo, comoAdicional, editandoAusenciaExtra);
+      editandoAusenciaExtra = null;
+      const chkAd = document.getElementById("ausComoAdicional"); if(chkAd) chkAd.checked = false;
       fechasSeleccionadasAusencia = [];
       renderChipsAusencia();
     });
@@ -6107,7 +6181,15 @@ function renderAusencias(){
     document.getElementById("ausenciasList").innerHTML = `<p class="muted">Carga la lista de técnicos desde Admin.</p>`;
     return;
   }
-  const lista = Object.entries(STATE.ausencias[tid] || {}).sort((a,b)=> b[0].localeCompare(a[0]));
+  const fechasConEntradas = new Set([...Object.keys(STATE.ausencias[tid] || {}), ...Object.keys(STATE.ausenciasExtra?.[tid] || {})]);
+  const lista = [...fechasConEntradas].sort((a,b)=> b.localeCompare(a)).map(f=> [f, STATE.ausencias[tid]?.[f] || null]);
+  const textoEntrada = (datos)=> `
+        ${datos.tipo==="manual" && datos.titulo ? datos.titulo : (AUSENCIA_LABELS[datos.tipo] || datos.tipo)}
+        ${datos.tipoAsignacion?` · ${datos.tipoAsignacion}`:""}
+        ${datos.horario?` · ${datos.horario}`:""}
+        ${(datos.lugar||datos.sala)?` · 📍 ${[datos.lugar,datos.sala].filter(Boolean).join(" · ")}`:""}
+        ${datos.descansoMinutos?` · desc. ${datos.descansoMinutos} min`:""}
+        ${datos.nota?` · ${datos.nota}`:""}`;
   const nombreTecListado = STATE.tecnicos[tid]?.nombre || tid;
   const PORPAGINA = 8;
   const totalPaginas = Math.max(1, Math.ceil(lista.length / PORPAGINA));
@@ -6125,18 +6207,16 @@ function renderAusencias(){
       </div>` : ""}
     </div>
     ${paginaActual.length ? paginaActual.map(([fecha,datos])=>`
-    <div class="event-row">
+    ${datos ? `<div class="event-row">
       <div class="event-fecha">${fecha}</div>
-      <div style="flex:1;">
-        ${datos.tipo==="manual" && datos.titulo ? datos.titulo : (AUSENCIA_LABELS[datos.tipo] || datos.tipo)}
-        ${datos.tipoAsignacion?` · ${datos.tipoAsignacion}`:""}
-        ${datos.horario?` · ${datos.horario}`:""}
-        ${(datos.lugar||datos.sala)?` · 📍 ${[datos.lugar,datos.sala].filter(Boolean).join(" · ")}`:""}
-        ${datos.descansoMinutos?` · desc. ${datos.descansoMinutos} min`:""}
-        ${datos.nota?` · ${datos.nota}`:""}
-      </div>
+      <div style="flex:1;">${textoEntrada(datos)}</div>
       ${isAdmin?`<button class="btn btn-ghost" data-editar-ausencia="${fecha}" title="Editar">✎</button><button class="btn btn-ghost" data-del-ausencia="${fecha}">Quitar</button>`:""}
-    </div>
+    </div>` : ""}
+    ${Object.entries(STATE.ausenciasExtra?.[tid]?.[fecha] || {}).map(([clave,x])=>`<div class="event-row">
+      <div class="event-fecha">${datos ? "➕" : fecha}</div>
+      <div style="flex:1;">${textoEntrada(x)} <span class="muted">(adicional)</span></div>
+      ${isAdmin?`<button class="btn btn-ghost" data-editar-extra="${fecha}|${clave}" title="Editar">✎</button><button class="btn btn-ghost" data-del-extra="${fecha}|${clave}">Quitar</button>`:""}
+    </div>`).join("")}
   `).join("") : `<p class="muted">Sin entradas registradas.</p>`}`;
 
   const btnPagAnt = document.getElementById("btnAusPaginaAnterior");
@@ -6147,11 +6227,19 @@ function renderAusencias(){
   document.getElementById("ausenciasList").querySelectorAll("[data-del-ausencia]").forEach(btn=>{
     btn.addEventListener("click", ()=> removeAusencia(tid, btn.dataset.delAusencia));
   });
-  document.getElementById("ausenciasList").querySelectorAll("[data-editar-ausencia]").forEach(btn=>{
+  document.getElementById("ausenciasList").querySelectorAll("[data-del-extra]").forEach(btn=>{
     btn.addEventListener("click", ()=>{
-      const fecha = btn.dataset.editarAusencia;
-      const datos = STATE.ausencias[tid]?.[fecha];
+      const [f, c] = btn.dataset.delExtra.split("|");
+      removeAusenciaExtra(tid, f, c);
+    });
+  });
+  document.getElementById("ausenciasList").querySelectorAll("[data-editar-ausencia],[data-editar-extra]").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      const esExtra = !!btn.dataset.editarExtra;
+      const [fecha, claveExtra] = esExtra ? btn.dataset.editarExtra.split("|") : [btn.dataset.editarAusencia, null];
+      const datos = esExtra ? STATE.ausenciasExtra?.[tid]?.[fecha]?.[claveExtra] : STATE.ausencias[tid]?.[fecha];
       if(!datos || !isAdmin) return;
+      editandoAusenciaExtra = esExtra ? { fecha, clave: claveExtra } : null;
       ultimoTecnicoAusenciasForm = tid;
 
       const elTecnico = document.getElementById("ausTecnico");
