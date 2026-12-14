@@ -3693,6 +3693,59 @@ function obtenerExcesosHorasMensuales(){
   });
   return avisos.sort((a,b)=> b.exceso-a.exceso);
 }
+/* Ventana de fechas que revisan los avisos semanales y de rachas: 4 semanas atrás y 10 adelante. */
+function ventanaAvisosHoras(){
+  const hoy = new Date(); hoy.setHours(0,0,0,0);
+  const desde = startOfWeek(hoy); desde.setDate(desde.getDate()-28);
+  const hasta = new Date(startOfWeek(hoy)); hasta.setDate(hasta.getDate()+10*7+6);
+  return { desde, hasta };
+}
+/* Exceso de horas SEMANAL: por cada semana (lunes a domingo) de la ventana, compara las horas
+   reales del técnico con el máximo que le corresponde (misma regla que el aviso mensual, con su
+   jornada y los festivos de esa semana). */
+function obtenerExcesosHorasSemanales(){
+  const avisos = [];
+  const { desde, hasta } = ventanaAvisosHoras();
+  Object.entries(STATE.tecnicos).forEach(([tid, t])=>{
+    for(let lunes = new Date(desde); lunes <= hasta; lunes.setDate(lunes.getDate()+7)){
+      const domingo = new Date(lunes); domingo.setDate(domingo.getDate()+6);
+      let totalReal = 0;
+      for(let d = new Date(lunes); d <= domingo; d.setDate(d.getDate()+1)){
+        totalReal += horasDiaTecnico(tid, isoDate(d));
+      }
+      if(totalReal <= 0) continue;
+      const maxEsperado = horasMaximasTecnico(t.nombre, new Date(lunes), new Date(domingo));
+      if(totalReal > maxEsperado + 0.05){
+        avisos.push({ tid, nombre:t.nombre, lunesIso:isoDate(lunes), domingoIso:isoDate(domingo), totalReal, maxEsperado, exceso: totalReal-maxEsperado });
+      }
+    }
+  });
+  return avisos.sort((a,b)=> a.lunesIso.localeCompare(b.lunesIso) || b.exceso-a.exceso);
+}
+/* Rachas de MÁS de 3 jornadas seguidas (4 o más días naturales consecutivos) de más de 9 horas. */
+const RACHA_UMBRAL_HORAS = 9;
+const RACHA_MIN_DIAS = 4;
+function obtenerRachasJornadasLargas(){
+  const avisos = [];
+  const { desde, hasta } = ventanaAvisosHoras();
+  Object.entries(STATE.tecnicos).forEach(([tid, t])=>{
+    let racha = [];
+    const cerrar = ()=>{
+      if(racha.length >= RACHA_MIN_DIAS){
+        avisos.push({ tid, nombre:t.nombre, fechaInicio:racha[0].fechaIso, fechaFin:racha[racha.length-1].fechaIso, dias:racha.length, detalle:[...racha] });
+      }
+      racha = [];
+    };
+    for(let d = new Date(desde); d <= hasta; d.setDate(d.getDate()+1)){
+      const fechaIso = isoDate(d);
+      const horas = horasDiaTecnico(tid, fechaIso);
+      if(horas > RACHA_UMBRAL_HORAS + 0.01) racha.push({ fechaIso, horas });
+      else cerrar();
+    }
+    cerrar();
+  });
+  return avisos.sort((a,b)=> a.fechaInicio.localeCompare(b.fechaInicio));
+}
 /* Horas de descanso reales alrededor de un día de libranza: desde el fin de la última jornada
    trabajada (retrocediendo tantos días como haga falta, por si libra varios seguidos) hasta el
    inicio de la siguiente. Con el ejemplo real: termina el turno el 23 a las 15:00, libra el 24,
@@ -3818,8 +3871,10 @@ function renderAvisosGenerales(){
   const avisosCambios = Object.entries(STATE.avisosCambios||{}).sort((a,b)=>(b[1].creado||0)-(a[1].creado||0));
   const avisosDescanso = obtenerDescansosInsuficientes();
   const avisosHoras = obtenerExcesosHorasMensuales();
+  const avisosSemanales = obtenerExcesosHorasSemanales();
+  const avisosRachas = obtenerRachasJornadasLargas();
   const libranzasPendientes = obtenerLibranzasPendientes();
-  const total = avisosCambios.length + avisosDescanso.length + avisosHoras.length + libranzasPendientes.length;
+  const total = avisosCambios.length + avisosDescanso.length + avisosHoras.length + avisosSemanales.length + avisosRachas.length + libranzasPendientes.length;
 
   if(badge){
     if(total===0){ badge.classList.add("hidden"); badge.textContent=""; }
@@ -3868,6 +3923,28 @@ function renderAvisosGenerales(){
     </div>
   `).join("");
 
+  const filasSemanales = ()=> avisosSemanales.map((av,idx)=>`
+    <div class="event-row">
+      <div class="event-fecha">${fmtFecha(av.lunesIso)} – ${fmtFecha(av.domingoIso)}</div>
+      <div style="flex:1;">
+        <strong>${av.nombre}</strong><br>
+        <span class="muted">${fmtHorasHHMM(av.totalReal)} esa semana de un máximo de ${fmtHorasHHMM(av.maxEsperado)} — ${fmtHorasHHMM(av.exceso)} de exceso.</span>
+      </div>
+      <button class="btn btn-teal" data-avisogen-ver-semana="${idx}">Ver técnico</button>
+    </div>
+  `).join("");
+
+  const filasRachas = ()=> avisosRachas.map((av,idx)=>`
+    <div class="event-row">
+      <div class="event-fecha">${fmtFecha(av.fechaInicio)} – ${fmtFecha(av.fechaFin)}</div>
+      <div style="flex:1;">
+        <strong>${av.nombre}</strong><br>
+        <span class="muted">${av.dias} jornadas seguidas de más de ${RACHA_UMBRAL_HORAS} horas: ${av.detalle.map(x=>`${fmtFecha(x.fechaIso)} (${fmtHorasHHMM(x.horas)})`).join(", ")}.</span>
+      </div>
+      <button class="btn btn-teal" data-avisogen-ver-racha="${idx}">Ver técnico</button>
+    </div>
+  `).join("");
+
   const filasLibranzas = ()=> libranzasPendientes.map((p,idx)=>{
     const nombre = STATE.tecnicos[p.tid]?.nombre || p.tid;
     return `<div class="event-row">
@@ -3883,6 +3960,8 @@ function renderAvisosGenerales(){
     { key:"cambios", titulo:"🔄 Eventos modificados en Calendar", count:avisosCambios.length, render:filasAvisosCambios },
     { key:"descanso", titulo:"⚠️ Descanso entre jornadas inferior a 12 horas", count:avisosDescanso.length, render:filasDescanso },
     { key:"horas", titulo:"⚠️ Exceso de horas mensuales", count:avisosHoras.length, render:filasHoras },
+    { key:"semanales", titulo:"⚠️ Exceso de horas semanales", count:avisosSemanales.length, render:filasSemanales },
+    { key:"rachas", titulo:"⚠️ Más de 3 jornadas seguidas de más de 9 horas", count:avisosRachas.length, render:filasRachas },
     { key:"libranzas", titulo:"⚠️ Libranzas pendientes", count:libranzasPendientes.length, render:filasLibranzas }
   ];
 
@@ -3936,6 +4015,19 @@ function renderAvisosGenerales(){
       mesTecnicoActual = new Date(av.year, av.month-1, 1);
       document.querySelector('nav.tabs button[data-tab="tecnico"]').click();
     });
+  });
+  const irATecnicoSemana = (tid, fechaIso)=>{
+    try{ localStorage.setItem("ultimoTecnicoSeleccionado", tid); }catch(e){}
+    document.getElementById("selectTecnico").value = tid;
+    tecnicoModo = "semana";
+    weekState.tecnico = startOfWeek(parseIsoLocal(fechaIso));
+    document.querySelector('nav.tabs button[data-tab="tecnico"]').click();
+  };
+  cont.querySelectorAll("[data-avisogen-ver-semana]").forEach(btn=>{
+    btn.addEventListener("click", ()=>{ const av = avisosSemanales[+btn.dataset.avisogenVerSemana]; irATecnicoSemana(av.tid, av.lunesIso); });
+  });
+  cont.querySelectorAll("[data-avisogen-ver-racha]").forEach(btn=>{
+    btn.addEventListener("click", ()=>{ const av = avisosRachas[+btn.dataset.avisogenVerRacha]; irATecnicoSemana(av.tid, av.fechaInicio); });
   });
   cont.querySelectorAll("[data-avisogen-resolver-libranza]").forEach(btn=>{
     btn.addEventListener("click", ()=>{
