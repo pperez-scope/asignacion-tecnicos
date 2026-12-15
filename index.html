@@ -1234,6 +1234,15 @@
     </div>
     <div class="admin-panel hidden" data-admin-panel="tec">
         <div class="card">
+          <h3 style="margin:0 0 8px;color:var(--navy);font-family:var(--font-display);text-transform:uppercase;letter-spacing:.03em;font-size:16px;">Técnicos freelance</h3>
+          <p class="muted" style="margin-top:0;">Para colaboradores externos muy eventuales. Se asignan a eventos como cualquier técnico, pero no tienen oficina por defecto, no entran en avisos de horas ni vacaciones, y solo aparecen en el Cuadrante cuando tienen algo asignado.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input type="text" id="inputNuevoFreelance" placeholder="Nombre y apellidos" style="flex:1;min-width:200px;">
+            <button class="btn btn-amber" id="btnAddFreelance">Añadir freelance</button>
+          </div>
+          <div id="freelanceLista" style="margin-top:10px;"></div>
+        </div>
+        <div class="card">
           <h3 style="margin:0 0 8px;color:var(--navy);font-family:var(--font-display);text-transform:uppercase;letter-spacing:.03em;font-size:16px;">Control horario (Holded)</h3>
           <p class="muted" style="margin-top:0;">Sube aquí el Excel de "Informe de horas trabajadas" tal como lo exporta Holded (un mes completo, una semana o una quincena, da igual el tramo). Antes de guardar nada, te dejo revisar con qué técnico de la app se ha emparejado cada nombre.</p>
           <input type="file" id="inputHoldedExcel" accept=".xlsx,.xls">
@@ -1499,13 +1508,46 @@ function chipVacacionesHTML(tecnicoId){
     <div style="margin-top:3px;"><span style="font-weight:700;color:${libranzas>0?"#7A2E1D":"var(--navy)"};">🟢 Libranzas pendientes: ${libranzas}</span></div></div>`;
 }
 let vacacionesAnioAdmin = new Date().getFullYear();
+function renderFreelanceAdmin(){
+  const cont = document.getElementById("freelanceLista");
+  if(!cont) return;
+  const lista = Object.entries(STATE.tecnicos).filter(([,t])=> t.freelance).sort((a,b)=> a[1].nombre.localeCompare(b[1].nombre,"es"));
+  cont.innerHTML = lista.length ? lista.map(([tid,t])=>`
+    <div class="event-row">
+      <div style="flex:1;"><strong>${t.nombre}</strong>${t.archivado?` <span class="muted">(archivado)</span>`:""}</div>
+      <button class="btn btn-ghost" data-freelance-archivar="${tid}">${t.archivado?"Reactivar":"Archivar"}</button>
+    </div>`).join("") : `<p class="muted" style="margin:0;">Aún no hay freelance dados de alta.</p>`;
+  cont.querySelectorAll("[data-freelance-archivar]").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      const tid = btn.dataset.freelanceArchivar;
+      update(ref(db), { [`tecnicos/${tid}/archivado`]: STATE.tecnicos[tid]?.archivado ? null : true });
+    });
+  });
+}
+async function añadirFreelance(){
+  const input = document.getElementById("inputNuevoFreelance");
+  const nombre = input.value.trim().replace(/\s+/g," ");
+  if(!nombre) return toast("Escribe el nombre del freelance");
+  let slug = "fl-" + slugify(nombre);
+  const existente = Object.entries(STATE.tecnicos).find(([id,t])=> t.nombre.toLowerCase()===nombre.toLowerCase());
+  if(existente){
+    if(existente[1].freelance && existente[1].archivado){
+      await update(ref(db), { [`tecnicos/${existente[0]}/archivado`]: null });
+      input.value = ""; return toast("Ya existía: reactivado");
+    }
+    return toast("Ya hay un técnico con ese nombre");
+  }
+  await update(ref(db), { [`tecnicos/${slug}`]: { nombre, freelance:true } });
+  input.value = "";
+  toast("Freelance añadido");
+}
 function renderVacacionesAdmin(){
   const cont = document.getElementById("vacacionesAdminList");
   if(!cont) return;
   if(cont.contains(document.activeElement) && document.activeElement.tagName==="INPUT") return; // no pisar lo que se está escribiendo
   const anio = vacacionesAnioAdmin;
   document.getElementById("vacacionesAnioLabel").textContent = anio;
-  const filas = Object.entries(STATE.tecnicos).sort((a,b)=> a[1].nombre.localeCompare(b[1].nombre)).map(([tid,t])=>{
+  const filas = Object.entries(STATE.tecnicos).filter(([tid])=> !esFreelance(tid)).sort((a,b)=> a[1].nombre.localeCompare(b[1].nombre)).map(([tid,t])=>{
     const r = resumenVacaciones(tid, anio);
     const pct = r.total>0 ? Math.min(100, Math.round((r.disfrutados+r.planificados)/r.total*100)) : 0;
     const colorBarra = r.restantes<0 ? "#B3261E" : "var(--teal)";
@@ -1589,6 +1631,7 @@ const SIN_OFICINA_DEFECTO = ["Joaquín Martín","Irene Álvarez"];
 const SIN_OFICINA_DEFECTO_HASTA = { "Laura Rubio": "2026-09-20" };
 function tieneOficinaPorDefecto(nombreTecnico, fechaIso){
   if(SIN_OFICINA_DEFECTO.includes(nombreTecnico)) return false;
+  if(Object.values(STATE.tecnicos).some(t=> t.freelance && t.nombre===nombreTecnico)) return false;
   const hasta = SIN_OFICINA_DEFECTO_HASTA[nombreTecnico];
   if(hasta && fechaIso <= hasta) return false;
   return true;
@@ -1691,6 +1734,12 @@ function slugify(str){
   return str.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()
     .replace(/[^a-z0-9]+/g,"-").replace(/(^-|-$)/g,"");
 }
+/* Técnicos freelance (externos muy eventuales): tecnicos/{slug} = { nombre, freelance:true, archivado? }.
+   Se asignan como cualquier técnico, pero no tienen Oficina por defecto, no entran en avisos de horas
+   ni contadores, y solo salen en el Cuadrante cuando tienen algo asignado. */
+function esFreelance(tid){ return !!STATE.tecnicos[tid]?.freelance; }
+function esTecnicoActivo(tid){ const t = STATE.tecnicos[tid]; return !!t && !(t.freelance && t.archivado); }
+function etiquetaTecnico(t){ return t.freelance ? `${t.nombre} (freelance)` : t.nombre; }
 function initials(nombre){
   return nombre.split(" ").filter(Boolean).slice(0,2).map(w=>w[0]).join("").toUpperCase();
 }
@@ -1839,7 +1888,7 @@ function emparejarNombreHolded(nombreHolded){
   if(guardado) return guardado.tid || null; // tid es null si se marcó como "ignorar"
   const palabras = normalizarNombreHolded(nombreHolded).split(" ");
   const nombrePila = palabras[0];
-  for(const [tid, t] of Object.entries(STATE.tecnicos)){
+  for(const [tid, t] of Object.entries(STATE.tecnicos).filter(([tid])=> !esFreelance(tid))){
     const palabrasApp = normalizarNombreHolded(t.nombre).split(" ");
     if(palabrasApp[0]===nombrePila && palabras.slice(1).some(p=>p && palabrasApp.includes(p))){
       return tid;
@@ -2104,7 +2153,7 @@ function renderNotasTecnico(){
   const select = document.getElementById("notaTecnicoSelect");
   if(!select) return;
   const seleccionActual = select.value;
-  select.innerHTML = Object.entries(STATE.tecnicos).map(([id,t])=>`<option value="${id}">${t.nombre}</option>`).join("");
+  select.innerHTML = Object.entries(STATE.tecnicos).filter(([id])=> esTecnicoActivo(id)).map(([id,t])=>`<option value="${id}">${etiquetaTecnico(t)}</option>`).join("");
   if(seleccionActual && STATE.tecnicos[seleccionActual]) select.value = seleccionActual;
 
   const lista = document.getElementById("listaNotasTecnico");
@@ -2945,6 +2994,8 @@ function detenerAutoSync(){
 }
 
 document.getElementById("btnSync").addEventListener("click", ()=> sincronizarTodosLosCalendarios("manual"));
+document.getElementById("btnAddFreelance").addEventListener("click", añadirFreelance);
+document.getElementById("inputNuevoFreelance").addEventListener("keydown", (e)=>{ if(e.key==="Enter") añadirFreelance(); });
 document.getElementById("btnVacAnioAnterior").addEventListener("click", ()=>{ vacacionesAnioAdmin--; renderVacacionesAdmin(); });
 document.getElementById("btnVacAnioSiguiente").addEventListener("click", ()=>{ vacacionesAnioAdmin++; renderVacacionesAdmin(); });
 document.getElementById("btnSyncDesdeAgosto").addEventListener("click", ()=>{
@@ -2995,7 +3046,7 @@ document.getElementById("btnProcesarHolded").addEventListener("click", async ()=
 function renderHoldedRevision(){
   const cont = document.getElementById("holdedRevision");
   const opcionesTecnicos = `<option value="">— No importar —</option>` +
-    Object.entries(STATE.tecnicos).map(([tid,t])=>`<option value="${tid}">${t.nombre}</option>`).join("");
+    Object.entries(STATE.tecnicos).filter(([tid])=> !esFreelance(tid)).map(([tid,t])=>`<option value="${tid}">${t.nombre}</option>`).join("");
 
   cont.innerHTML = `
     <h3 style="margin:0 0 6px;color:var(--navy);font-family:var(--font-display);text-transform:uppercase;letter-spacing:.03em;font-size:17px;">Revisar antes de guardar</h3>
@@ -3675,7 +3726,7 @@ function obtenerExcesosHorasMensuales(){
     { year: mesAnterior.getFullYear(), month: mesAnterior.getMonth()+1 },
     { year: hoy.getFullYear(), month: hoy.getMonth()+1 }
   ];
-  Object.entries(STATE.tecnicos).forEach(([tid, t])=>{
+  Object.entries(STATE.tecnicos).filter(([tid])=> !esFreelance(tid)).forEach(([tid, t])=>{
     meses.forEach(({year, month})=>{
       const inicioMes = new Date(year, month-1, 1);
       const finMes = new Date(year, month, 0);
@@ -3706,7 +3757,7 @@ function ventanaAvisosHoras(){
 function obtenerExcesosHorasSemanales(){
   const avisos = [];
   const { desde, hasta } = ventanaAvisosHoras();
-  Object.entries(STATE.tecnicos).forEach(([tid, t])=>{
+  Object.entries(STATE.tecnicos).filter(([tid])=> !esFreelance(tid)).forEach(([tid, t])=>{
     for(let lunes = new Date(desde); lunes <= hasta; lunes.setDate(lunes.getDate()+7)){
       const domingo = new Date(lunes); domingo.setDate(domingo.getDate()+6);
       let totalReal = 0;
@@ -3728,7 +3779,7 @@ const RACHA_MIN_DIAS = 4;
 function obtenerRachasJornadasLargas(){
   const avisos = [];
   const { desde, hasta } = ventanaAvisosHoras();
-  Object.entries(STATE.tecnicos).forEach(([tid, t])=>{
+  Object.entries(STATE.tecnicos).filter(([tid])=> !esFreelance(tid)).forEach(([tid, t])=>{
     let racha = [];
     const cerrar = ()=>{
       if(racha.length >= RACHA_MIN_DIAS){
@@ -3779,7 +3830,7 @@ function obtenerDescansosInsuficientes(){
   const desde = new Date(hoy); desde.setDate(desde.getDate()-14);
   const hasta = new Date(hoy); hasta.setDate(hasta.getDate()+70);
 
-  Object.entries(STATE.tecnicos).forEach(([tid, t])=>{
+  Object.entries(STATE.tecnicos).filter(([tid])=> !esFreelance(tid)).forEach(([tid, t])=>{
     let diaAnterior = null; // { fechaIso, finJornada }
     for(let d = new Date(desde); d <= hasta; d.setDate(d.getDate()+1)){
       const fechaIso = isoDate(d);
@@ -4068,7 +4119,7 @@ function render(){
     else renderVistaGeneral();
   }
   if(activeTab==="ausencias") renderAusencias();
-  if(activeTab==="admin"){ renderPublicacionSemanas(); renderCalendariosList(); poblarSelectorInforme(); renderNotasTecnico(); renderReglasRequisitos(); renderVacacionesAdmin(); }
+  if(activeTab==="admin"){ renderPublicacionSemanas(); renderCalendariosList(); poblarSelectorInforme(); renderNotasTecnico(); renderReglasRequisitos(); renderVacacionesAdmin(); renderFreelanceAdmin(); }
 }
 
 let resizeCuadranteTimeout = null;
@@ -4373,7 +4424,7 @@ function renderAsignarDetalle(eventId){
     `;
   } else {
     const tecnicosDisponibles = Object.entries(STATE.tecnicos)
-      .filter(([tid])=> !asign[tid])
+      .filter(([tid])=> !asign[tid] && esTecnicoActivo(tid))
       .sort((a,b)=> a[1].nombre.localeCompare(b[1].nombre,"es"));
     const opcionesTipo = `<option value="">Tipo…</option>${TIPOS_ASIGNACION.map(t=>`<option value="${t}">${t}</option>`).join("")}`;
     const normalizar = (s)=> s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
@@ -4388,7 +4439,7 @@ function renderAsignarDetalle(eventId){
           const otrasIniciales = obtenerOtrasAsignacionesMismoDia(tid, eventId, fechaEventoIso, horarioDefecto, evento.modalidad);
           const otrasHtml = `<div class="muted otras-asignaciones-dia ${otrasIniciales.length?"":"hidden"}" id="otras-${tid}" style="color:#8A5A00;font-weight:600;margin:2px 0 4px 26px;">🟠 También tiene ese día: ${otrasIniciales.map(c=>`"${c.evento.summary}" (${c.horario})`).join(", ")}</div>`;
           return `<div class="check-item-row" data-nombre="${normalizar(t.nombre)}">
-            <label class="check-item"><input type="checkbox" class="chk-nuevo-tecnico" value="${tid}" data-tid="${tid}"> ${t.nombre}</label>
+            <label class="check-item"><input type="checkbox" class="chk-nuevo-tecnico" value="${tid}" data-tid="${tid}"> ${etiquetaTecnico(t)}</label>
             <select class="sel-tipo-nuevo" data-tid="${tid}" disabled>${opcionesTipo}</select>
             ${evento.modalidad==="mixta" ? `<select class="sel-modalidad-individual-nuevo" data-tid="${tid}" disabled><option value="presencial">🏢 Presencial</option><option value="online">💻 Online</option></select>` : ""}
           </div>${notaHtml}${conflictoHtml}${otrasHtml}`;
@@ -4877,12 +4928,12 @@ function renderVistaTecnico(){
   const mesField = document.getElementById("mesTecnicoField");
   const switchEl = document.getElementById("tecnicoModoSwitch");
 
-  const totalTecnicos = Object.keys(STATE.tecnicos).length;
+  const totalTecnicos = Object.entries(STATE.tecnicos).filter(([id])=> esTecnicoActivo(id)).map(([id])=>id).join("|");
   if(selTec.dataset.filledCount !== String(totalTecnicos)){
     let ultimoGuardado = "";
     try{ ultimoGuardado = localStorage.getItem("ultimoTecnicoSeleccionado") || ""; }catch(e){}
     const seleccionActual = selTec.value || ultimoGuardado;
-    selTec.innerHTML = Object.entries(STATE.tecnicos).map(([id,t])=>`<option value="${id}">${t.nombre}</option>`).join("");
+    selTec.innerHTML = Object.entries(STATE.tecnicos).filter(([id])=> esTecnicoActivo(id)).map(([id,t])=>`<option value="${id}">${etiquetaTecnico(t)}</option>`).join("");
     if(seleccionActual && STATE.tecnicos[seleccionActual]) selTec.value = seleccionActual;
     selTec.dataset.filledCount = String(totalTecnicos);
     selTec.onchange = ()=>{
@@ -5768,7 +5819,7 @@ function renderCuadranteDia(){
     return diff!==0 ? diff : a[1].nombre.localeCompare(b[1].nombre,"es");
   });
 
-  lista.innerHTML = tecnicosOrdenados.map(([tid, t])=>{
+  lista.innerHTML = tecnicosOrdenados.filter(([tid])=> !esFreelance(tid) || calcularSegmentosDia(tid, fechaIso, true).some(s=> s.inicio!=null)).map(([tid, t])=>{
     const segmentos = calcularSegmentosDia(tid, fechaIso)
       .filter(s=> s.inicio!=null)
       .sort((a,b)=> a.inicio-b.inicio);
@@ -5796,7 +5847,7 @@ function renderCuadranteDia(){
       }).join("");
     }
     return `<div class="event-row" style="align-items:flex-start;">
-      <div style="width:150px;flex-shrink:0;font-weight:700;padding-top:4px;">${t.nombre}</div>
+      <div style="width:150px;flex-shrink:0;font-weight:700;padding-top:4px;">${t.nombre}${t.freelance?` <span class="muted" style="font-weight:400;font-size:11px;">(freelance)</span>`:""}</div>
       <div style="flex:1;display:flex;flex-direction:column;gap:6px;">${cuerpo}</div>
     </div>`;
   }).join("");
@@ -5869,8 +5920,10 @@ function renderVistaGeneral(){
   });
   head += `</tr>`;
 
-  let rows = tecnicosOrdenados.map(([tid,t], idx)=>{
-    let cells = `<td class="tecnico-name">${nombreCortoGeneral(t.nombre)}</td>`;
+  // Los freelance solo tienen fila en el Cuadrante si tienen algo asignado dentro del rango mostrado.
+  const tecnicosGeneral = tecnicosOrdenados.filter(([tid])=> !esFreelance(tid) || dias.some(d=> calcularSegmentosDia(tid, isoDate(d), true).some(sg=> sg.inicio!=null)));
+  let rows = tecnicosGeneral.map(([tid,t], idx)=>{
+    let cells = `<td class="tecnico-name">${nombreCortoGeneral(t.nombre)}${t.freelance?` <span style="font-size:9px;opacity:.7;">FL</span>`:""}</td>`;
     dias.forEach(d=>{
       const fechaIso = isoDate(d);
       const noLaborable = !esDiaLaborable(d);
@@ -6005,7 +6058,7 @@ function renderAusencias(){
     formCont.innerHTML = `
       <div class="field">
         <label>Técnico</label>
-        <select id="ausTecnico">${Object.entries(STATE.tecnicos).map(([id,t])=>`<option value="${id}" ${id===ultimoTecnicoAusenciasForm?"selected":""}>${t.nombre}</option>`).join("")}</select>
+        <select id="ausTecnico">${Object.entries(STATE.tecnicos).filter(([id])=> esTecnicoActivo(id)).map(([id,t])=>`<option value="${id}" ${id===ultimoTecnicoAusenciasForm?"selected":""}>${etiquetaTecnico(t)}</option>`).join("")}</select>
       </div>
       <div class="field">
         <label>Categoría</label>
