@@ -2242,6 +2242,7 @@ let weekState = { sincubrir: startOfWeek(new Date()), asignar: startOfWeek(new D
 let eventoSeleccionado = null;
 let editandoTecnicoId = null;
 let editandoAusenciaExtra = null; // { fecha, clave } mientras se edita una asignación adicional desde Otras asignaciones
+let editorDiaObjetivo = null; // qué asignación manual se edita en el editor de día: {tipo:"principal"} | {tipo:"extra",clave} | {tipo:"nuevaExtra"}
 let diaTecnicoEditando = null; // {tecnicoId, fecha} cuando el editor de día está abierto en Vista técnico
 let ultimoTecnicoAusenciasForm = null; // recuerda el técnico elegido en el formulario de Otras asignaciones entre envíos
 let paginaEntradasAusencia = 0; // página actual de la lista de entradas del técnico seleccionado (sin scroll, con flechas)
@@ -4313,6 +4314,30 @@ function calcularHorarioConMargenes(evento, minAntes, minDespues){
   return `${fmt(inicio)}–${fmt(fin)}`;
 }
 
+/* Cuando el evento se abre desde Vista técnico (solo admin), muestra las asignaciones manuales de
+   ese técnico en el día del evento, con acceso directo a editarlas desde aquí. */
+function tecnicoVistaTecnicoParaModal(){
+  if(!isAdmin) return null;
+  const activeTab = document.querySelector("nav.tabs button.active")?.dataset.tab;
+  if(activeTab!=="tecnico") return null;
+  return document.getElementById("selectTecnico")?.value || null;
+}
+function bloqueManualesEnModal(evento){
+  const tid = tecnicoVistaTecnicoParaModal();
+  if(!tid || !STATE.tecnicos[tid]) return "";
+  const fechaIso = (evento.start||"").slice(0,10);
+  const principal = STATE.ausencias[tid]?.[fechaIso];
+  const extras = Object.entries(STATE.ausenciasExtra?.[tid]?.[fechaIso] || {});
+  const resumen = (x)=> `${x.tipo==="manual" && x.titulo ? x.titulo : (x.tipo==="bajaMedica" ? "Baja médica" : (AUSENCIA_LABELS[x.tipo] || x.tipo))}${x.horario?` · ${x.horario}`:""}${x.tipoAsignacion?` · ${x.tipoAsignacion}`:""}`;
+  const fila = (etq, x, objAttr)=> `<div class="event-row"><div style="flex:1;"><span class="muted">${etq}</span> ${resumen(x)}</div><button class="btn btn-ghost" ${objAttr} title="Editar">✎</button></div>`;
+  return `<div class="card" style="margin:8px 0;padding:10px 12px;background:var(--bg);" id="bloqueManualesModal" data-man-tid="${tid}" data-man-fecha="${fechaIso}">
+    <div style="font-weight:700;margin-bottom:4px;">Asignaciones manuales de ${STATE.tecnicos[tid].nombre} ese día</div>
+    ${principal ? fila("Principal:", principal, 'data-man-objetivo="principal"') : ""}
+    ${extras.map(([clave,x])=> fila("➕ Adicional:", x, `data-man-objetivo="extra" data-man-clave="${clave}"`)).join("")}
+    ${(!principal && !extras.length) ? `<p class="muted" style="margin:0 0 4px;">Ninguna todavía.</p>` : ""}
+    <button class="btn btn-teal" data-man-objetivo="${(principal||extras.length)?"nuevaExtra":"principal"}" style="margin-top:4px;">${(principal||extras.length)?"➕ Añadir otra asignación manual":"➕ Añadir asignación manual"}</button>
+  </div>`;
+}
 function renderAsignarDetalle(eventId){
   const cont = document.getElementById("asignarDetalle");
   const evento = STATE.eventos[eventId];
@@ -4521,6 +4546,7 @@ function renderAsignarDetalle(eventId){
       <h3 style="margin:0;flex:1;min-width:0;overflow-wrap:break-word;word-break:break-word;font-family:var(--font-display);text-transform:uppercase;letter-spacing:.02em;font-size:18px;color:var(--navy);line-height:1.2;">${evento.summary}</h3>
       <button class="btn btn-ghost" id="btnCerrarDetalle" style="flex-shrink:0;">Cerrar</button>
     </div>
+    ${bloqueManualesEnModal(evento)}
     <p class="muted" style="margin-top:4px;">${CALENDARIOS[evento.calendario]?.nombre || evento.calendario} · ${fmtFecha(evento.start)} · ${fmtHora(evento.start)}–${fmtHora(evento.end)}
     </p>
     ${(evento.adjuntos && evento.adjuntos.length) ? `
@@ -4689,6 +4715,15 @@ function renderAsignarDetalle(eventId){
     });
   }
 
+  cont.querySelectorAll("#bloqueManualesModal [data-man-objetivo]").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      const bloque = document.getElementById("bloqueManualesModal");
+      const objetivo = btn.dataset.manObjetivo==="extra" ? { tipo:"extra", clave:btn.dataset.manClave } : { tipo:btn.dataset.manObjetivo };
+      const tid = bloque.dataset.manTid, fecha = bloque.dataset.manFecha;
+      cerrarModalAsignacion();
+      abrirEditorDiaTecnico(tid, fecha, objetivo);
+    });
+  });
   cont.querySelectorAll("[data-quitar]").forEach(btn=>{
     btn.addEventListener("click", ()=>{
       if(editandoTecnicoId===btn.dataset.quitar) editandoTecnicoId = null;
@@ -5595,7 +5630,8 @@ function irAEditarDesdeCuadrante(tid, fechaIso){
   renderVistaTecnico();
 }
 
-function abrirEditorDiaTecnico(tecnicoId, fechaIso){
+function abrirEditorDiaTecnico(tecnicoId, fechaIso, objetivo){
+  editorDiaObjetivo = objetivo || null;
   diaTecnicoEditando = { tecnicoId, fechaIso };
   document.getElementById("editorDiaTecnicoCard").classList.remove("hidden");
   renderEditorDiaTecnico();
@@ -5603,6 +5639,7 @@ function abrirEditorDiaTecnico(tecnicoId, fechaIso){
 }
 function cerrarEditorDiaTecnico(){
   diaTecnicoEditando = null;
+  editorDiaObjetivo = null;
   document.getElementById("editorDiaTecnicoCard").classList.add("hidden");
 }
 
@@ -5614,54 +5651,58 @@ function renderEditorDiaTecnico(){
   const fechaLegible = parseIsoLocal(fechaIso).toLocaleDateString("es-ES", { weekday:"long", day:"2-digit", month:"long", year:"numeric" });
 
   const eventosDia = eventosDelDia(fechaIso).filter(([id])=> STATE.asignaciones[id]?.[tecnicoId]);
-  if(eventosDia.length){
-    // Día con evento(s) de Calendarios: se edita desde allí para no desincronizar con Google Calendar
-    cont.innerHTML = `
-      <p style="margin-top:0;"><strong>${nombreTecnico}</strong> · ${fechaLegible}
-        <button class="btn btn-ghost" id="btnCerrarEditorDia" style="float:right;">Cerrar</button>
-      </p>
-      <p class="muted">Este día tiene evento(s) de calendario asignados. Para mantener sincronizada la descripción en Google Calendar, edítalos desde la pestaña Calendarios:</p>
-      ${eventosDia.map(([id,ev])=>`<button class="btn btn-teal" style="margin:2px 6px 2px 0;" data-ir-evento="${id}">${ev.summary}</button>`).join("")}
-    `;
-    document.getElementById("btnCerrarEditorDia").addEventListener("click", cerrarEditorDiaTecnico);
-    cont.querySelectorAll("[data-ir-evento]").forEach(btn=>{
-      btn.addEventListener("click", ()=>{
-        const id = btn.dataset.irEvento;
-        eventoSeleccionado = id; editandoTecnicoId = null;
-        const ev = STATE.eventos[id];
-        if(ev){
-          weekState.asignar = startOfWeek(new Date(ev.start));
-          mesAsignacionesActual = new Date(new Date(ev.start).getFullYear(), new Date(ev.start).getMonth(), 1);
-        }
-        cerrarEditorDiaTecnico();
-        render();
-      });
-    });
-    return;
-  }
-
+  const objetivo = editorDiaObjetivo || { tipo:"principal" };
+  const extrasDia = STATE.ausenciasExtra?.[tecnicoId]?.[fechaIso] || {};
   const ausenciaReal = STATE.ausencias[tecnicoId]?.[fechaIso];
-  const esDefectoOficina = !ausenciaReal && esDiaLaborable(parseIsoLocal(fechaIso)) && tieneOficinaPorDefecto(nombreTecnico, fechaIso);
-  // Partimos de la entrada real si existe; si no, del valor por defecto de Oficina Scope (si aplica)
-  const base = ausenciaReal || (esDefectoOficina ? { tipo:"oficina", horario: horarioOficinaDefecto(nombreTecnico), lugar:"Scope", descansoMinutos: descansoOficinaDefecto(nombreTecnico) } : { tipo:"libranza" });
+  const hayPresencial = eventosDia.some(([id,ev])=> eventoReemplazaBase(ev, STATE.asignaciones[id][tecnicoId]));
+  const esDefectoOficina = objetivo.tipo==="principal" && !ausenciaReal && !hayPresencial && esDiaLaborable(parseIsoLocal(fechaIso)) && tieneOficinaPorDefecto(nombreTecnico, fechaIso);
+  // Partimos de la entrada que se edita; si no hay, del valor por defecto de Oficina Scope (si aplica)
+  let base;
+  if(objetivo.tipo==="extra") base = extrasDia[objetivo.clave] || { tipo:"manual" };
+  else if(objetivo.tipo==="nuevaExtra") base = { tipo:"manual" };
+  else base = ausenciaReal || (esDefectoOficina ? { tipo:"oficina", horario: horarioOficinaDefecto(nombreTecnico), lugar:"Scope", descansoMinutos: descansoOficinaDefecto(nombreTecnico) } : (eventosDia.length ? { tipo:"manual" } : { tipo:"libranza" }));
+  // Con eventos ese día, o editando una asignación adicional, solo tiene sentido una asignación con horario
+  // (una libranza/vacaciones encima de un evento asignado daría conflicto).
+  const soloHorario = objetivo.tipo!=="principal" || eventosDia.length>0;
+  let tiposPermitidos = soloHorario ? ["oficina","teletrabajo","manual"] : ["libranza","permiso","vacaciones","bajaMedica","oficina","teletrabajo","manual"];
+  if(base.tipo && !tiposPermitidos.includes(base.tipo)) tiposPermitidos.push(base.tipo);
+  const etiquetaTipo = (t)=> t==="bajaMedica" ? "Baja médica" : (AUSENCIA_LABELS[t] || t);
+  const resumenEntrada = (x)=> `${x.tipo==="manual" && x.titulo ? x.titulo : etiquetaTipo(x.tipo)}${x.horario?` · ${x.horario}`:""}${x.tipoAsignacion?` · ${x.tipoAsignacion}`:""}`;
+  const filaManual = (etq, x, obj, quitarAttr)=> {
+    const sel = (objetivo.tipo===obj.tipo && (obj.tipo!=="extra" || objetivo.clave===obj.clave));
+    return `<div class="event-row" style="${sel?'background:var(--bg);':''}">
+      <div style="flex:1;"><span class="muted">${etq}</span> ${resumenEntrada(x)}</div>
+      <button class="btn btn-ghost" data-ed-objetivo="${obj.tipo}" ${obj.clave?`data-ed-clave="${obj.clave}"`:""} title="Editar">✎</button>
+      <button class="btn btn-ghost" ${quitarAttr}>Quitar</button>
+    </div>`;
+  };
+  const hayManuales = !!ausenciaReal || Object.keys(extrasDia).length>0;
+  const listaManualesHtml = (hayManuales || eventosDia.length) ? `
+    <div style="margin:8px 0 12px;">
+      <div class="muted" style="font-weight:700;margin-bottom:4px;">Asignaciones manuales de este día</div>
+      ${ausenciaReal ? filaManual("Principal:", ausenciaReal, {tipo:"principal"}, 'data-ed-quitar="principal"') : ""}
+      ${Object.entries(extrasDia).map(([clave,x])=> filaManual("➕ Adicional:", x, {tipo:"extra", clave}, `data-ed-quitar="extra" data-ed-clave="${clave}"`)).join("")}
+      ${!hayManuales ? `<p class="muted" style="margin:0 0 4px;">Ninguna todavía.</p>` : ""}
+      ${(hayManuales || eventosDia.length) && objetivo.tipo!=="nuevaExtra" ? `<button class="btn btn-teal" data-ed-objetivo="nuevaExtra" style="margin-top:4px;">➕ Añadir otra asignación manual</button>` : ""}
+    </div>` : "";
+  const eventosBannerHtml = eventosDia.length ? `
+    <p class="muted" style="margin-bottom:4px;">Este día tiene evento(s) de calendario asignados. Para mantener sincronizada la descripción en Google Calendar, edítalos desde la pestaña Calendarios:</p>
+    <div>${eventosDia.map(([id,ev])=>`<button class="btn btn-teal" style="margin:2px 6px 2px 0;" data-ir-evento="${id}">${ev.summary}</button>`).join("")}</div>` : "";
+  const tituloFormHtml = objetivo.tipo==="nuevaExtra" ? "Nueva asignación adicional" : (objetivo.tipo==="extra" ? "Editando asignación adicional" : (ausenciaReal ? "Editando la asignación principal" : "Nueva asignación"));
 
   cont.innerHTML = `
     <p style="margin-top:0;"><strong>${nombreTecnico}</strong> · ${fechaLegible}
       <button class="btn btn-ghost" id="btnCerrarEditorDia" style="float:right;">Cerrar</button>
     </p>
+    ${eventosBannerHtml}
+    ${listaManualesHtml}
+    <div class="muted" style="font-weight:700;margin:6px 0;">${tituloFormHtml}</div>
     ${esDefectoOficina ? `<p class="muted">Hoy está en Oficina Scope por defecto. Cambia lo que necesites y guarda para fijarlo, o elige otra categoría.</p>` : ""}
     <div class="row">
       <div class="field">
         <label>Categoría</label>
         <select id="editorDiaTipo">
-          <option value="libranza" ${base.tipo==="libranza"?"selected":""}>Libranza</option>
-          <option value="permiso" ${base.tipo==="permiso"?"selected":""}>Permiso</option>
-          <option value="vacaciones" ${base.tipo==="vacaciones"?"selected":""}>Vacaciones</option>
-          <option value="bajaMedica" ${base.tipo==="bajaMedica"?"selected":""}>Baja médica</option>
-          ${base.tipo==="mites" ? `<option value="mites" selected>Mites</option>` : ""}
-          <option value="oficina" ${base.tipo==="oficina"?"selected":""}>Oficina Scope</option>
-          <option value="teletrabajo" ${base.tipo==="teletrabajo"?"selected":""}>Teletrabajo</option>
-          <option value="manual" ${base.tipo==="manual"?"selected":""}>Asignación manual</option>
+          ${tiposPermitidos.map(t=>`<option value="${t}" ${base.tipo===t?"selected":""}>${etiquetaTipo(t)}</option>`).join("")}
         </select>
       </div>
     </div>
@@ -5722,10 +5763,37 @@ function renderEditorDiaTecnico(){
       </div>
     </div>
     <button class="btn btn-amber" id="btnGuardarEditorDia">Guardar</button>
-    ${ausenciaReal ? `<button class="btn btn-danger" id="btnEliminarEditorDia">Eliminar (vuelve al valor por defecto)</button>` : ""}
+    ${(objetivo.tipo==="principal" && ausenciaReal) ? `<button class="btn btn-danger" id="btnEliminarEditorDia">Eliminar (vuelve al valor por defecto)</button>` : ""}
+    ${objetivo.tipo==="extra" ? `<button class="btn btn-danger" id="btnEliminarEditorDia">Eliminar esta asignación adicional</button>` : ""}
   `;
 
   document.getElementById("btnCerrarEditorDia").addEventListener("click", cerrarEditorDiaTecnico);
+  cont.querySelectorAll("[data-ir-evento]").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      const id = btn.dataset.irEvento;
+      eventoSeleccionado = id; editandoTecnicoId = null;
+      const ev = STATE.eventos[id];
+      if(ev){
+        weekState.asignar = startOfWeek(new Date(ev.start));
+        mesAsignacionesActual = new Date(new Date(ev.start).getFullYear(), new Date(ev.start).getMonth(), 1);
+      }
+      cerrarEditorDiaTecnico();
+      render();
+    });
+  });
+  cont.querySelectorAll("[data-ed-objetivo]").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      editorDiaObjetivo = btn.dataset.edObjetivo==="extra" ? { tipo:"extra", clave:btn.dataset.edClave } : { tipo:btn.dataset.edObjetivo };
+      renderEditorDiaTecnico();
+    });
+  });
+  cont.querySelectorAll("[data-ed-quitar]").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      if(btn.dataset.edQuitar==="extra") removeAusenciaExtra(tecnicoId, fechaIso, btn.dataset.edClave);
+      else removeAusencia(tecnicoId, fechaIso);
+      editorDiaObjetivo = null;
+    });
+  });
 
   const tipoSelect = document.getElementById("editorDiaTipo");
   const horarioRow = document.getElementById("editorDiaHorarioRow");
@@ -5790,14 +5858,21 @@ function renderEditorDiaTecnico(){
     const tipoAsignacion = necesitaLugar ? document.getElementById("editorDiaTipoAsignacion").value : "";
     if(necesitaLugar && !tipoAsignacion) return toast("Elige el tipo de asignación");
     if(tipo==="manual" && !titulo) return toast("Escribe un título para la asignación manual");
-    addAusencia(tecnicoId, fechaIso, fechaIso, tipo, horario, nota, descansoMinutos, tipoAsignacion, lugar, sala, calendarioAsociado, titulo);
+    if(objetivo.tipo==="extra"){
+      addAusenciaVariasFechas(tecnicoId, [fechaIso], tipo, horario, nota, descansoMinutos, tipoAsignacion, lugar, sala, calendarioAsociado, titulo, false, { fecha:fechaIso, clave:objetivo.clave });
+    } else if(objetivo.tipo==="nuevaExtra"){
+      addAusenciaVariasFechas(tecnicoId, [fechaIso], tipo, horario, nota, descansoMinutos, tipoAsignacion, lugar, sala, calendarioAsociado, titulo, true);
+    } else {
+      addAusencia(tecnicoId, fechaIso, fechaIso, tipo, horario, nota, descansoMinutos, tipoAsignacion, lugar, sala, calendarioAsociado, titulo);
+    }
     cerrarEditorDiaTecnico();
   });
 
   const btnEliminar = document.getElementById("btnEliminarEditorDia");
   if(btnEliminar){
     btnEliminar.addEventListener("click", ()=>{
-      removeAusencia(tecnicoId, fechaIso);
+      if(objetivo.tipo==="extra") removeAusenciaExtra(tecnicoId, fechaIso, objetivo.clave);
+      else removeAusencia(tecnicoId, fechaIso);
       cerrarEditorDiaTecnico();
     });
   }
