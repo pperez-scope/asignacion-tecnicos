@@ -967,6 +967,8 @@
   }
   .toast.show{opacity:1;}
   .hidden{display:none !important;}
+  .tarea-chip{margin-top:3px;padding:2px 6px;border-radius:4px;background:#FFF4D6;border-left:3px solid #E8A23D;font-size:11px;line-height:1.3;color:#5A4300;overflow-wrap:anywhere;}
+  .tarea-chip .muted{font-size:10px;}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
@@ -984,6 +986,7 @@
       <button data-tab="tecnico"><span class="tab-icon">👤</span><span>Vista técnico</span></button>
       <button data-tab="general"><span class="tab-icon">🔲</span><span>Cuadrante</span></button>
       <button data-tab="ausencias" id="tabAusenciasBtn"><span class="tab-icon">🗂️</span><span>Otras asignaciones</span></button>
+      <button data-tab="tareas" id="tabTareasBtn" class="hidden"><span class="tab-icon">📝</span><span>Tareas</span></button>
       <button data-tab="avisos" id="tabAvisosBtn" class="hidden"><span class="tab-icon">🔔</span><span>Avisos</span><span class="tab-badge hidden" id="badgeAvisosGenerales"></span></button>
       <button data-tab="admin" id="tabAdminBtn" class="hidden"><span class="tab-icon">⚙️</span><span>Admin</span></button>
     </nav>
@@ -1120,6 +1123,34 @@
 
   <!-- ADMIN -->
   <!-- AVISOS (resumen centralizado, solo admin) -->
+  <section id="view-tareas" class="hidden">
+    <div class="card">
+      <h3 style="margin:0 0 8px;color:var(--navy);font-family:var(--font-display);text-transform:uppercase;letter-spacing:.03em;font-size:16px;" id="tareaFormTitulo">Nueva tarea</h3>
+      <p class="muted" style="margin-top:0;">Tareas sin horario (ediciones, chequeos…) para hacer durante la jornada de ese día, dentro de la oficina o aprovechando huecos de un evento. Cada técnico las ve en su Vista técnico.</p>
+      <div class="row">
+        <div class="field"><label>Tarea</label><input type="text" id="tareaTitulo" placeholder="Ej: Editar fotos Matadero"></div>
+        <div class="field" style="max-width:190px;"><label>Día</label><input type="date" id="tareaFecha"></div>
+        <div class="field" style="max-width:150px;"><label>Estimación (min, opcional)</label><input type="number" id="tareaEstimacion" min="0" step="5" placeholder="60"></div>
+      </div>
+      <div class="row">
+        <div class="field"><label>Descripción (opcional)</label><input type="text" id="tareaDescripcion" placeholder="Detalles, ubicación de los archivos…"></div>
+        <div class="field"><label>Relacionada con un evento de ese día (opcional)</label><select id="tareaEvento"><option value="">Ninguno</option></select></div>
+      </div>
+      <div class="field"><label>Asignar a</label><div id="tareaTecnicos" style="display:flex;flex-wrap:wrap;gap:6px 14px;"></div></div>
+      <button class="btn btn-amber" id="btnGuardarTarea">Crear tarea</button>
+      <button class="btn btn-ghost hidden" id="btnCancelarTarea">Cancelar edición</button>
+    </div>
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <button class="btn btn-ghost" id="btnTareasDiaAnterior">‹</button>
+        <strong id="tareasDiaLabel" style="flex:1;text-align:center;text-transform:capitalize;"></strong>
+        <button class="btn btn-ghost" id="btnTareasDiaSiguiente">›</button>
+        <button class="btn btn-teal" id="btnTareasHoy">Hoy</button>
+      </div>
+      <div id="tareasLista"></div>
+    </div>
+  </section>
+
   <section id="view-avisos" class="hidden">
     <div class="card">
       <p class="muted" style="margin-top:0;">Reúne aquí, en un solo sitio, todos los avisos que hasta ahora estaban repartidos entre Calendarios, Cuadrante y Otras asignaciones. Pulsa el título de cada categoría para desplegar su lista.</p>
@@ -1727,7 +1758,7 @@ let currentUser = null;
 let accessToken = null;
 let isAdmin = false;
 
-let STATE = { tecnicos:{}, eventos:{}, asignaciones:{}, ausencias:{}, configuracion:{}, avisosCambios:{}, notasTecnico:{}, reglasRequisitos:{}, libranzasCanceladas:{}, fichajesHolded:{}, holdedEmparejamientos:{}, vacacionesAjustes:{}, ausenciasExtra:{} };
+let STATE = { tecnicos:{}, eventos:{}, asignaciones:{}, ausencias:{}, configuracion:{}, avisosCambios:{}, notasTecnico:{}, reglasRequisitos:{}, libranzasCanceladas:{}, fichajesHolded:{}, holdedEmparejamientos:{}, vacacionesAjustes:{}, ausenciasExtra:{}, tareas:{} };
 
 /* ---------- HELPERS ---------- */
 function slugify(str){
@@ -2564,8 +2595,9 @@ onAuthStateChanged(auth, (user)=>{
   document.getElementById("tabSinCubrirBtn").classList.toggle("hidden", !isAdmin);
   document.getElementById("tabAusenciasBtn").classList.toggle("hidden", !isAdmin);
   document.getElementById("tabAvisosBtn").classList.toggle("hidden", !isAdmin);
+  document.getElementById("tabTareasBtn").classList.toggle("hidden", !isAdmin);
   const activeTab = document.querySelector("nav.tabs button.active")?.dataset.tab;
-  if(!isAdmin && (activeTab==="sincubrir" || activeTab==="ausencias" || activeTab==="admin" || activeTab==="avisos")){
+  if(!isAdmin && (activeTab==="sincubrir" || activeTab==="ausencias" || activeTab==="admin" || activeTab==="avisos" || activeTab==="tareas")){
     document.querySelector('nav.tabs button[data-tab="tecnico"]').click();
   }
   render();
@@ -2597,6 +2629,7 @@ onValue(ref(db,"asignaciones"), (snap)=>{ STATE.asignaciones = snap.val() || {};
 onValue(ref(db,"ausencias"), (snap)=>{ STATE.ausencias = snap.val() || {}; render(); });
 /* Asignaciones manuales ADICIONALES de un mismo día (la primera sigue en ausencias/{tid}/{fecha}):
    ausenciasExtra/{tid}/{fecha}/{clave} = misma forma que una entrada de ausencia con horario. */
+onValue(ref(db,"tareas"), (snap)=>{ STATE.tareas = snap.val() || {}; render(); });
 onValue(ref(db,"ausenciasExtra"), (snap)=>{ STATE.ausenciasExtra = snap.val() || {}; render(); });
 onValue(ref(db,"configuracion"), (snap)=>{ STATE.configuracion = snap.val() || {}; render(); });
 onValue(ref(db,"avisosCambios"), (snap)=>{ STATE.avisosCambios = snap.val() || {}; render(); });
@@ -4120,6 +4153,7 @@ function render(){
     else renderVistaGeneral();
   }
   if(activeTab==="ausencias") renderAusencias();
+  if(activeTab==="tareas") renderTareas();
   if(activeTab==="admin"){ renderPublicacionSemanas(); renderCalendariosList(); poblarSelectorInforme(); renderNotasTecnico(); renderReglasRequisitos(); renderVacacionesAdmin(); renderFreelanceAdmin(); }
 }
 
@@ -5332,6 +5366,142 @@ function fichajeHoldedHTML(tecnicoId, fechaIso){
   const rango = (datos.entrada && datos.salida) ? `${datos.entrada} → ${datos.salida}` : "";
   return `<div class="fichaje-holded">📋 Fichado${rango?` ${rango}`:""} · ${fmtHoras(datos.horas)}</div>`;
 }
+/* ---------- TAREAS (sin horario, de un día, asignadas a un técnico) ----------
+   tareas/{id} = { titulo, descripcion, fecha, tecnico, estimacion?, eventoId?, eventoResumen?, creada }.
+   No ocupan horas ni cuentan como jornada: se muestran en el día del técnico en Vista técnico. */
+function tareasDeTecnicoDia(tid, fechaIso){
+  return Object.entries(STATE.tareas||{}).filter(([,t])=> t.tecnico===tid && t.fecha===fechaIso).sort((a,b)=> (a[1].creada||0)-(b[1].creada||0));
+}
+function escaparHTML(str){ return String(str==null?"":str).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function tareasDiaHTML(tid, fechaIso){
+  const lista = tareasDeTecnicoDia(tid, fechaIso);
+  if(!lista.length) return "";
+  return lista.map(([id,t])=>`<div class="tarea-chip" ${isAdmin?`data-ir-tarea="${id}" style="cursor:pointer;"`:""} title="${escaparHTML(t.descripcion||"")}">📝 ${escaparHTML(t.titulo)}${t.estimacion?` <span class="muted">· ${t.estimacion} min</span>`:""}${t.eventoResumen?`<div class="muted">↳ ${escaparHTML(t.eventoResumen)}</div>`:""}</div>`).join("");
+}
+document.addEventListener("click", (e)=>{
+  const el = e.target.closest("[data-ir-tarea]");
+  if(!el || !isAdmin) return;
+  e.stopPropagation();
+  const t = STATE.tareas[el.dataset.irTarea];
+  if(!t) return;
+  tareasFecha = t.fecha;
+  document.querySelector('nav.tabs button[data-tab="tareas"]').click();
+  cargarTareaEnFormulario(el.dataset.irTarea);
+}, true);
+
+let tareasFecha = isoDate(new Date());
+let tareaEditandoId = null;
+let tareasTecnicosSig = "";
+function poblarFormTareas(){
+  const cont = document.getElementById("tareaTecnicos");
+  const marcados = new Set([...cont.querySelectorAll("input:checked")].map(i=>i.value));
+  const ids = Object.entries(STATE.tecnicos).filter(([id])=> esTecnicoActivo(id)).sort((a,b)=> a[1].nombre.localeCompare(b[1].nombre,"es"));
+  const sig = ids.map(([id])=>id).join("|");
+  if(sig!==tareasTecnicosSig){
+    tareasTecnicosSig = sig;
+    cont.innerHTML = ids.map(([id,t])=>`<label style="display:flex;align-items:center;gap:5px;font-weight:400;"><input type="checkbox" value="${id}" style="width:auto;" ${marcados.has(id)?"checked":""}> ${etiquetaTecnico(t)}</label>`).join("");
+  }
+  poblarEventosFormTareas();
+}
+function poblarEventosFormTareas(){
+  const sel = document.getElementById("tareaEvento");
+  const fecha = document.getElementById("tareaFecha").value;
+  const actual = sel.value;
+  const opciones = fecha ? eventosDelDia(fecha).map(([id,ev])=>`<option value="${id}">${escaparHTML(ev.summary)}</option>`).join("") : "";
+  const nuevo = `<option value="">Ninguno</option>${opciones}`;
+  if(sel.dataset.sig !== nuevo){ sel.innerHTML = nuevo; sel.dataset.sig = nuevo; if([...sel.options].some(o=>o.value===actual)) sel.value = actual; }
+}
+function resetFormTarea(){
+  tareaEditandoId = null;
+  document.getElementById("tareaTitulo").value = "";
+  document.getElementById("tareaDescripcion").value = "";
+  document.getElementById("tareaEstimacion").value = "";
+  document.getElementById("tareaEvento").value = "";
+  document.getElementById("tareaTecnicos").querySelectorAll("input").forEach(i=> i.checked = false);
+  document.getElementById("btnGuardarTarea").textContent = "Crear tarea";
+  document.getElementById("btnCancelarTarea").classList.add("hidden");
+  document.getElementById("tareaFormTitulo").textContent = "Nueva tarea";
+}
+function cargarTareaEnFormulario(id){
+  const t = STATE.tareas[id];
+  if(!t) return;
+  tareaEditandoId = id;
+  poblarFormTareas();
+  document.getElementById("tareaTitulo").value = t.titulo || "";
+  document.getElementById("tareaDescripcion").value = t.descripcion || "";
+  document.getElementById("tareaFecha").value = t.fecha || tareasFecha;
+  document.getElementById("tareaEstimacion").value = t.estimacion || "";
+  poblarEventosFormTareas();
+  document.getElementById("tareaEvento").value = t.eventoId || "";
+  document.getElementById("tareaTecnicos").querySelectorAll("input").forEach(i=> i.checked = (i.value===t.tecnico));
+  document.getElementById("btnGuardarTarea").textContent = "Guardar cambios";
+  document.getElementById("btnCancelarTarea").classList.remove("hidden");
+  document.getElementById("tareaFormTitulo").textContent = "Editar tarea";
+  document.getElementById("tareaTitulo").scrollIntoView({ behavior:"smooth", block:"center" });
+}
+function renderTareas(){
+  const lista = document.getElementById("tareasLista");
+  if(!lista) return;
+  const fechaInput = document.getElementById("tareaFecha");
+  if(!fechaInput.value) fechaInput.value = tareasFecha;
+  poblarFormTareas();
+  document.getElementById("tareasDiaLabel").textContent = parseIsoLocal(tareasFecha).toLocaleDateString("es-ES",{weekday:"long", day:"numeric", month:"long", year:"numeric"});
+  const delDia = Object.entries(STATE.tareas||{}).filter(([,t])=> t.fecha===tareasFecha);
+  if(!delDia.length){ lista.innerHTML = `<p class="muted" style="margin:0;">No hay tareas para este día.</p>`; return; }
+  const porTecnico = {};
+  delDia.forEach(([id,t])=>{ (porTecnico[t.tecnico] = porTecnico[t.tecnico] || []).push([id,t]); });
+  lista.innerHTML = Object.entries(porTecnico).sort((a,b)=> (STATE.tecnicos[a[0]]?.nombre||a[0]).localeCompare(STATE.tecnicos[b[0]]?.nombre||b[0],"es")).map(([tid,tareas])=>`
+    <div style="margin-bottom:10px;">
+      <div style="font-weight:700;">${escaparHTML(STATE.tecnicos[tid]?.nombre || tid)}</div>
+      ${tareas.sort((a,b)=>(a[1].creada||0)-(b[1].creada||0)).map(([id,t])=>`<div class="event-row">
+        <div style="flex:1;">📝 <strong>${escaparHTML(t.titulo)}</strong>${t.estimacion?` <span class="muted">· ${t.estimacion} min</span>`:""}${t.eventoResumen?` <span class="muted">· ↳ ${escaparHTML(t.eventoResumen)}</span>`:""}${t.descripcion?`<div class="muted">${escaparHTML(t.descripcion)}</div>`:""}</div>
+        <button class="btn btn-ghost" data-tarea-editar="${id}" title="Editar">✎</button>
+        <button class="btn btn-ghost" data-tarea-quitar="${id}">Quitar</button>
+      </div>`).join("")}
+    </div>`).join("");
+  lista.querySelectorAll("[data-tarea-editar]").forEach(b=> b.addEventListener("click", ()=> cargarTareaEnFormulario(b.dataset.tareaEditar)));
+  lista.querySelectorAll("[data-tarea-quitar]").forEach(b=> b.addEventListener("click", ()=>{
+    if(tareaEditandoId===b.dataset.tareaQuitar) resetFormTarea();
+    remove(ref(db, `tareas/${b.dataset.tareaQuitar}`));
+  }));
+}
+async function guardarTarea(){
+  const titulo = document.getElementById("tareaTitulo").value.trim();
+  const fecha = document.getElementById("tareaFecha").value;
+  const tecnicos = [...document.querySelectorAll("#tareaTecnicos input:checked")].map(i=>i.value);
+  if(!titulo) return toast("Escribe qué hay que hacer");
+  if(!fecha) return toast("Elige el día");
+  if(!tecnicos.length) return toast("Elige al menos un técnico");
+  const descripcion = document.getElementById("tareaDescripcion").value.trim();
+  const est = parseInt(document.getElementById("tareaEstimacion").value,10);
+  const eventoId = document.getElementById("tareaEvento").value;
+  const eventoResumen = eventoId ? (STATE.eventos[eventoId]?.summary || "") : "";
+  const datos = (tecnico)=> ({ titulo, descripcion: descripcion||null, fecha, tecnico, estimacion: est>0?est:null, eventoId: eventoId||null, eventoResumen: eventoResumen||null });
+  const updates = {};
+  let restantes = [...tecnicos];
+  if(tareaEditandoId){
+    const original = STATE.tareas[tareaEditandoId] || {};
+    const tecnicoEditado = restantes.includes(original.tecnico) ? original.tecnico : restantes[0];
+    restantes = restantes.filter(t=> t!==tecnicoEditado);
+    updates[`tareas/${tareaEditandoId}`] = { ...datos(tecnicoEditado), creada: original.creada || Date.now() };
+  }
+  restantes.forEach(tec=>{
+    updates[`tareas/${push(ref(db,"tareas")).key}`] = { ...datos(tec), creada: Date.now() };
+  });
+  await update(ref(db), updates);
+  tareasFecha = fecha;
+  const n = Object.keys(updates).length;
+  resetFormTarea();
+  document.getElementById("tareaFecha").value = tareasFecha;
+  toast(n>1 ? `${n} tareas guardadas` : "Tarea guardada");
+}
+document.getElementById("btnGuardarTarea").addEventListener("click", guardarTarea);
+document.getElementById("btnCancelarTarea").addEventListener("click", ()=>{ resetFormTarea(); document.getElementById("tareaFecha").value = tareasFecha; });
+document.getElementById("tareaFecha").addEventListener("change", (e)=>{ if(e.target.value){ tareasFecha = e.target.value; } renderTareas(); });
+document.getElementById("btnTareasDiaAnterior").addEventListener("click", ()=>{ const d = parseIsoLocal(tareasFecha); d.setDate(d.getDate()-1); tareasFecha = isoDate(d); document.getElementById("tareaFecha").value = tareasFecha; renderTareas(); });
+document.getElementById("btnTareasDiaSiguiente").addEventListener("click", ()=>{ const d = parseIsoLocal(tareasFecha); d.setDate(d.getDate()+1); tareasFecha = isoDate(d); document.getElementById("tareaFecha").value = tareasFecha; renderTareas(); });
+document.getElementById("btnTareasHoy").addEventListener("click", ()=>{ tareasFecha = isoDate(new Date()); document.getElementById("tareaFecha").value = tareasFecha; renderTareas(); });
+
 function segmentosATarjetasHTML(segmentos){
   if(segmentos.length===0) return "";
   return segmentos.map(seg=>{
@@ -5400,7 +5570,7 @@ function renderTecnicoSemana(tecnicoId, grid){
     totalSemana += horasDia;
     totalFichadoSemana += STATE.fichajesHolded[tecnicoId]?.[fechaIso]?.horas || 0;
     const diaSemanaTxt = ["L","M","X","J","V","S","D"][(d.getDay()+6)%7];
-    html += `<div class="day-cell ${isAdmin?'day-cell-editable':''}" style="min-height:110px;" ${isAdmin?`data-editar-dia="${fechaIso}"`:""}><div class="day-num"><span class="day-num-dow">${diaSemanaTxt}</span> ${d.getDate()}</div>${segmentosATarjetasHTML(segmentos)}${fichajeHoldedHTML(tecnicoId, fechaIso)}${horasDia>0?`<div class="day-total-horas">${fmtHoras(horasDia)}</div>`:""}</div>`;
+    html += `<div class="day-cell ${isAdmin?'day-cell-editable':''}" style="min-height:110px;" ${isAdmin?`data-editar-dia="${fechaIso}"`:""}><div class="day-num"><span class="day-num-dow">${diaSemanaTxt}</span> ${d.getDate()}</div>${segmentosATarjetasHTML(segmentos)}${tareasDiaHTML(tecnicoId, fechaIso)}${fichajeHoldedHTML(tecnicoId, fechaIso)}${horasDia>0?`<div class="day-total-horas">${fmtHoras(horasDia)}</div>`:""}</div>`;
   });
   const maxSemana = horasMaximasTecnico(nombreTecnico, weekStart, weekEnd);
   html += `</div>` + footerTotalHTML("Total semana", totalSemana, maxSemana) + (isAdmin && totalFichadoSemana>0?`<p class="muted" style="text-align:right;margin:2px 0 0;font-size:12px;">📋 Fichado en Holded esta semana: <strong>${fmtHoras(totalFichadoSemana)}</strong></p>`:"");
@@ -5467,7 +5637,7 @@ function renderTecnicoMes(tecnicoId, mesValue, grid){
       const fichadoDia = STATE.fichajesHolded[tecnicoId]?.[fechaIso]?.horas || 0;
       totalFichadoSemanaFila += fichadoDia;
       totalFichadoMes += fichadoDia;
-      html += `<div class="day-cell ${isAdmin?'day-cell-editable':''}" ${isAdmin?`data-editar-dia="${fechaIso}"`:""}><div class="day-num">${day}</div>${segmentosATarjetasHTML(segmentos)}${fichajeHoldedHTML(tecnicoId, fechaIso)}${horasDia>0?`<div class="day-total-horas">${fmtHoras(horasDia)}</div>`:""}</div>`;
+      html += `<div class="day-cell ${isAdmin?'day-cell-editable':''}" ${isAdmin?`data-editar-dia="${fechaIso}"`:""}><div class="day-num">${day}</div>${segmentosATarjetasHTML(segmentos)}${tareasDiaHTML(tecnicoId, fechaIso)}${fichajeHoldedHTML(tecnicoId, fechaIso)}${horasDia>0?`<div class="day-total-horas">${fmtHoras(horasDia)}</div>`:""}</div>`;
     });
     totalMes += totalSemana;
     const maxSemanaFila = primerDiaReal ? horasMaximasTecnico(nombreTecnico, primerDiaReal, ultimoDiaReal) : 0;
